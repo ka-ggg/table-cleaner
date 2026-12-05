@@ -1,56 +1,73 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=gradient&height=200&section=header&text=%E8%A1%A8%E6%A0%BC%E6%B8%85%E6%B4%97%E5%B0%8F%E5%B7%A5%E5%85%B7&fontSize=58&fontColor=ffffff&animation=fadeIn&fontAlignY=36&desc=CSV%20/%20XLSX%20%E6%95%B0%E6%8D%AE%E6%B8%85%E6%B4%97%20%C2%B7%20%E6%A3%80%E6%9F%A5%20%E2%86%92%20%E6%B8%85%E6%B4%97%20%E2%86%92%20%E5%AF%BC%E5%87%BA%EF%BC%8C%E4%B8%80%E6%B0%94%E5%91%B5%E6%88%90&descAlignY=58&descSize=18" width="100%"/>
+<img src="docs/images/logo.png" width="104" alt="table-cleaner"/>
 
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&size=21&pause=1200&color=2F80ED&center=true&vCenter=true&width=780&lines=%E4%B8%8A%E4%BC%A0%20CSV%20/%20XLSX%20%E2%86%92%20%E8%87%AA%E5%8A%A8%E6%A3%80%E6%9F%A5%20%E2%86%92%20%E4%B8%80%E9%94%AE%E6%B8%85%E6%B4%97%20%E2%86%92%20%E5%AF%BC%E5%87%BA%E5%B9%B2%E5%87%80%E8%A1%A8%E6%A0%BC;674%20%E9%A1%B9%E8%87%AA%E5%8A%A8%E5%8C%96%E6%B5%8B%E8%AF%95%E5%85%A8%E8%BF%87%20%C2%B7%20mypy%20%E9%9B%B6%E9%94%99%E8%AF%AF%20%C2%B7%20CI%20%E5%85%A8%E7%BB%BF;%E7%BA%AF%E5%86%85%E5%AD%98%E5%A4%84%E7%90%86%20%C2%B7%20%E4%B8%8D%E8%90%BD%E7%9B%98%20%C2%B7%20%E6%97%A0%E9%9C%80%E7%99%BB%E5%BD%95%20%C2%B7%20%E6%95%B0%E6%8D%AE%E4%B8%8D%E5%87%BA%E6%B5%8F%E8%A7%88%E5%99%A8" alt="Typing SVG"/>
+# 表格清洗小工具
 
-<br/>
+**乱表格，进。干净表格，出。**
 
-![version](https://img.shields.io/badge/version-v2.5.0-blue)
-![tests](https://img.shields.io/badge/tests-674%20passing-brightgreen)
-![mypy](https://img.shields.io/badge/mypy-0%20errors-success)
-![python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
-![streamlit](https://img.shields.io/badge/streamlit-1.67-FF4B4B?logo=streamlit&logoColor=white)
-![license](https://img.shields.io/badge/license-MIT-green)
-![stars](https://img.shields.io/github/stars/ka-ggg/table-cleaner?style=social)
+为小商家和办公人员而作。上传 CSV 或 XLSX，检查、清洗、导出，一气呵成。
+纯内存处理，不落盘，无需登录——数据，始终在你手里。
 
-<br/>
+<img src="docs/images/hero.png" width="100%" alt="从混乱到整洁"/>
 
-<a href="https://table-cleaner.streamlit.app/"><img src="https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%20Demo%20%E2%80%94%20%E7%82%B9%E5%BC%80%E7%9B%B4%E6%8E%A5%E7%94%A8-FF4B4B?style=for-the-badge&logo=streamlit&logoColor=white" alt="在线 Demo"/></a>
+![version](https://img.shields.io/badge/v2.5.0-111111?style=flat-square)
+![tests](https://img.shields.io/badge/674%20tests-111111?style=flat-square)
+![mypy](https://img.shields.io/badge/mypy%200%20errors-111111?style=flat-square)
+![license](https://img.shields.io/badge/MIT-111111?style=flat-square)
 
-**帮小商家和办公人员快速清理 CSV / XLSX**：查空值、重复行和可疑格式，按需删行、改列、算新列，
-一次处理多张工作表或多个文件，导出一份干净文件。中文界面，手机屏幕适配。
-
-<img src="docs/images/shot-sample.png" width="860" alt="样例数据演示"/>
+[**在线试用 →**](https://table-cleaner.streamlit.app/)&ensp;·&ensp;[快速开始](#开始使用)&ensp;·&ensp;[API 文档](API.md)
 
 </div>
 
----
+<br/>
 
-## ✨ 功能亮点
+## 功能
+
+| 检查 | 清洗 | 导出 |
+|---|---|---|
+| 空值、重复行、可疑格式，一次全部定位 | 删行、改列、算新列，勾选即生效，删前可预览 | 公式注入防护，文件名自动带时间戳 |
+
+**批量**——多文件、多工作表一次跑完。&ensp;**模板**——常用规则存下来，下次一键还原。&ensp;**三种用法**——网页、命令行、Python API，同一套引擎。
+
+<br/>
+
+## 数字
 
 | | |
 |---|---|
-| 🔍 **智能检查** | 空值、重复行、可疑格式一次全查，问题行直接定位 |
-| 🧹 **一键清洗** | 勾选操作即可删行、改列、算新列，导出前还能预览被删样例 |
-| 📦 **批量处理** | 多文件、多工作表一次跑完，规则统一套用 |
-| 🧩 **规则模板** | 常用清洗规则存成模板，下次一键还原，还会提示缺列 |
-| 🛡️ **公式注入防护** | 导出自动防 CSV 公式注入，表格发给别人也安全 |
-| 🔒 **隐私优先** | 纯内存处理、不落盘、没有登录和数据库，原始文件不会被修改 |
-| 💻 **三种用法** | 网页界面 / 命令行 CLI / Python 公共 API，同一套清洗逻辑 |
-| ⚡ **性能缓存** | 规则未变直接复用计算结果，5 万行表格交互约 0.2 秒 |
-
-## 📊 硬核指标
-
-| 指标 | 数字 |
-|---|---|
-| 自动化测试 | **674 项**，0 skipped |
-| 类型检查 | **mypy 0 错误**（CI 硬门禁） |
+| 自动化测试 | **674** 项，零跳过 |
+| 类型检查 | mypy **0** 错误，CI 硬门禁 |
 | 安全审计 | pip-audit 命中 **42 → 0** |
-| 交互性能 | 50,000 × 12 表格 warm 交互中位数 **0.19–0.21 s** |
-| 处理上限 | 单文件 10 MB · 500,000 行 · 1,000 列 · 2,000,000 单元格 |
+| 交互性能 | 50,000 行表格，热交互约 **0.2** 秒 |
+| 处理上限 | 500,000 行 · 1,000 列 · 2,000,000 单元格 |
 
-## 🏗️ 架构
+<br/>
+
+<div align="center">
+
+<img src="docs/images/shot-sample.png" width="880" alt="界面"/>
+
+<sub>内置虚构样例数据，打开就能体验完整流程。</sub>
+
+</div>
+
+<br/>
+
+## 开始使用
+
+```bash
+git clone https://github.com/ka-ggg/table-cleaner.git
+cd table-cleaner
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+或者，什么都不装——[在线 Demo](https://table-cleaner.streamlit.app/) 点开即用。
+
+<br/>
+
+## 架构
 
 ```mermaid
 flowchart LR
@@ -62,30 +79,13 @@ flowchart LR
     D --> G["导出：CSV / XLSX / 公式注入防护"]
 ```
 
-## 📸 界面一览
+<br/>
 
-| 上传页 | 样例数据演示 |
-|---|---|
-| <img src="docs/images/shot-home.png" width="430"/> | <img src="docs/images/shot-sample.png" width="430"/> |
+## 路线图
 
-## 🚀 快速开始
+**v3.0**——Polars / DuckDB 引擎、Pipeline DSL 与行级血缘、模糊去重与实体解析。正在路上。
 
-```bash
-git clone https://github.com/ka-ggg/table-cleaner.git
-cd table-cleaner
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-不想装？直接开 [在线 Demo](https://table-cleaner.streamlit.app/)，或者用内置的「虚构样例数据」开关先玩一遍。
-
-> 公共 API 清单见 [`API.md`](API.md)；benchmark 首版基线见 [`benchmarks/BASELINE.md`](benchmarks/BASELINE.md)。
-> 命令行是**预览版**，参数兼容承诺自 v3.0 起算。
-
-## 🗺️ 路线图
-
-- **v3.0（规划中）**：Polars / DuckDB 引擎切换、Pipeline DSL 与行级血缘、模糊去重与实体解析
-- 已发布：v2.5.0 交互与发现性 · v2.4.0 引擎合同 · v2.3.0 公共 API 化（详见下方版本记录）
+> 公共 API 清单见 [`API.md`](API.md)；benchmark 基线见 [`benchmarks/BASELINE.md`](benchmarks/BASELINE.md)。命令行是**预览版**，参数兼容承诺自 v3.0 起算。
 
 ---
 
