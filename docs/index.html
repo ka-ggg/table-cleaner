@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>table-cleaner 表格清洗小工具 — 在线 CSV / Excel 数据清洗、去重、检查</title>
+<meta name="description" content="免费在线表格清洗工具：上传 CSV / XLSX，自动检查空值、重复行和可疑格式，一键删行、改列、算新列，支持批量处理与规则模板。纯内存处理不落盘，免注册，手机电脑都能用。">
+<meta name="keywords" content="在线表格清洗,CSV清洗,Excel去重,数据清洗工具,表格检查,CSV去重,在线Excel处理">
+<meta property="og:title" content="table-cleaner 表格清洗小工具">
+<meta property="og:description" content="乱表格，进。干净表格，出。在线清洗 CSV / XLSX，纯内存处理，免注册。">
+<meta property="og:image" content="https://ka-ggg.github.io/table-cleaner/images/hero.png">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #000; color: #f5f5f7; font-family: -apple-system, "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  header { text-align: center; padding: 72px 0 8px; }
+  header img.logo { width: 92px; height: 92px; border-radius: 22px; }
+  h1 { font-size: 44px; font-weight: 700; letter-spacing: .02em; margin-top: 28px; }
+  .tagline { font-size: 24px; font-weight: 600; color: #fff; margin-top: 18px; }
+  .sub { font-size: 16px; color: #a1a1a6; line-height: 1.7; margin-top: 14px; }
+  .cta { margin-top: 34px; }
+  .cta a { display: inline-block; padding: 13px 30px; border-radius: 980px; font-size: 16px; text-decoration: none; margin: 0 6px; }
+  .cta .primary { background: #2997ff; color: #fff; }
+  .cta .ghost { background: #1d1d1f; color: #f5f5f7; border: 1px solid #424245; }
+  .hero { width: 100%; margin-top: 48px; border-radius: 12px; display: block; }
+  section { padding: 64px 0 8px; }
+  h2 { font-size: 30px; font-weight: 700; text-align: center; }
+  .trio { display: flex; gap: 20px; margin-top: 36px; flex-wrap: wrap; }
+  .card { flex: 1 1 240px; background: #1d1d1f; border-radius: 16px; padding: 28px 24px; }
+  .card h3 { font-size: 20px; margin-bottom: 10px; }
+  .card p { color: #a1a1a6; font-size: 15px; line-height: 1.7; }
+  .metrics { display: flex; gap: 20px; margin-top: 36px; flex-wrap: wrap; text-align: center; }
+  .metric { flex: 1 1 160px; }
+  .metric .num { font-size: 38px; font-weight: 700; color: #fff; }
+  .metric .lbl { color: #a1a1a6; font-size: 14px; margin-top: 6px; }
+  .shot { width: 100%; border-radius: 12px; margin-top: 36px; display: block; }
+  .steps { color: #d6d6da; font-size: 16px; line-height: 2; margin-top: 30px; text-align: center; }
+  footer { text-align: center; color: #6e6e73; font-size: 13px; line-height: 1.9; padding: 72px 0 48px; }
+  footer a { color: #2997ff; text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img class="logo" src="images/logo.png" alt="table-cleaner 标志">
+    <h1>表格清洗小工具</h1>
+    <p class="tagline">乱表格，进。干净表格，出。</p>
+    <p class="sub">为小商家和办公人员而作。上传 CSV 或 XLSX，检查、清洗、导出，一气呵成。<br>纯内存处理，不落盘，无需登录——数据，始终在你手里。</p>
+    <div class="cta">
+      <a class="primary" href="https://table-cleaner.streamlit.app/">在线使用 →</a>
+      <a class="ghost" href="https://github.com/ka-ggg/table-cleaner">GitHub 源码</a>
+    </div>
+  </header>
+
+  <img class="hero" src="images/hero.png" alt="从混乱到整洁">
+
+  <section>
+    <h2>三件事，一次做完</h2>
+    <div class="trio">
+      <div class="card"><h3>检查</h3><p>空值、重复行、可疑格式，一次全部定位，问题出在哪一目了然。</p></div>
+      <div class="card"><h3>清洗</h3><p>删行、去重、改列名、删列、类型转换、计算列，勾选即生效，删之前还能预览。</p></div>
+      <div class="card"><h3>导出</h3><p>公式注入防护，长编号不被改值，文件名自动带时间戳，拿到手就是干净文件。</p></div>
+    </div>
+    <p class="steps">批量处理多文件、多张工作表 · 规则模板一键复用 · 网页 / 命令行 / Python API 三种用法</p>
+  </section>
+
+  <section>
+    <h2>数字不说谎</h2>
+    <div class="metrics">
+      <div class="metric"><div class="num">674</div><div class="lbl">项自动化测试，零跳过</div></div>
+      <div class="metric"><div class="num">0</div><div class="lbl">mypy 类型错误（CI 门禁）</div></div>
+      <div class="metric"><div class="num">0.2s</div><div class="lbl">处理 5 万行表格的热交互</div></div>
+      <div class="metric"><div class="num">50万</div><div class="lbl">单表最高可处理行数</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>打开就能用</h2>
+    <img class="shot" src="images/shot-sample.png" alt="table-cleaner 界面截图">
+    <p class="steps">没有文件练手？应用内置虚构样例数据，打开开关即可体验完整流程。</p>
+    <div class="cta" style="text-align:center;">
+      <a class="primary" href="https://table-cleaner.streamlit.app/">现在就试 →</a>
+    </div>
+  </section>
+
+  <footer>
+    table-cleaner · MIT 开源 · <a href="https://github.com/ka-ggg/table-cleaner">GitHub</a><br>
+    作者是一名高中生，本项目主要在 AI 编程工具的协助下完成——代码与测试多由 AI 协助写出，作者负责提需求与验收。谨此致谢。
+  </footer>
+</div>
+</body>
+</html>
