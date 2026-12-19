@@ -42,17 +42,39 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 
 ## Limits and supported scope
 
-File size <= 10 MB (declared upload size is rejected before download when available); rows
-<= 10,000; row-number span <= 10,001; columns <= 200; cell elements <= 20,000; single
-cell <= 32,767 characters (headers and renamed columns included); computed results <= 100
-digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; Only whitelisted parsed parts are budgeted: the selected worksheet and styles are each bounded by budgets
-<= 75,000 elements / 110,000 attributes / 20 MB text (scaled with limits); manifest/workbook rels
-<= 100,000 elements and <= 8 MB each; referenced sharedStrings <= 160,000 elements at plugin
-limits (500,000 global cap); unread parts (docProps/chartsheets/drawings/comments/pivots/themes/
-unused sharedStrings/VBA/ActiveX/embedded OLE) are stripped before parsing; worksheets <= 256;
-XLSX uncompressed size <= 16 MB; `header_row` 1..10,000; total rule lines across rule parameters
-<= 500; parameter text <= 64 KB; report output <= 512 KB; processing timeout 30 seconds total
-(preflight, read, clean and export share one deadline). Column refs use Excel's 1-3 letters
+**Core library defaults** (`cleaning.Limits`): upload 10 MB, rows 500,000, columns 1,000,
+cells 2,000,000, XLSX uncompressed 200 MB, timeout 60 s; selected worksheet/styles XML budgets:
+6,500,000 elements / 9,000,000 attributes / 20 MB text (derived from core Limits); manifest/rels
+100,000 elements and 8 MB each; referenced sharedStrings 500,000 elements; export 50 MB.
+
+**Plugin overrides** (`dify-plugin` / LLM tool): upload/declared file <= 10 MB, rows <= 10,000
+(row-number span <= 10,001), columns <= 200, cells <= 20,000, XLSX uncompressed <= 16 MB,
+`header_row` 1..10,000, rule lines <= 500, parameter text <= 64 KB, report output <= 512 KB, export
+<= 50 MB, cell/header <= 32,767 chars, computed results <= 100 digits; shared-string/inline
+text expansion <= min(32 MB, upload limit) (10 MB at plugin limits). **Derived plugin XML
+budgets**: selected worksheet and styles are each bounded by <= 75,000 elements / 110,000
+attributes / 20 MB text; manifest/workbook rels <= 100,000 elements and <= 8 MB each;
+referenced sharedStrings <= 160,000 elements (global cap 500,000); worksheets <= 256.
+Unread parts (`docProps`, chartsheets, drawings, charts, comments, pivots, external hyperlinks,
+threadedComments, slicerCache, richData, customXml, themes, unused sharedStrings and unselected
+worksheets) are stripped before parsing and are not budgeted; VBA macros (`vbaProject`), ActiveX,
+`ctrlProps` and embedded OLE parts are stripped before parsing and reported as
+`xlsx_active_content_stripped` (never executed). Before parsing an in-memory sanitized zip is
+built with only whitelisted parts (workbook, workbook rels, selected worksheet, styles,
+referenced shared strings converted to inline strings; mergeCells preserved). XML start tags
+(including xmlns URIs) are capped at 4,096 bytes; tag names/attribute bytes count in budgets.
+Processing timeout is a 30-second **cooperative soft deadline** shared by preflight/read/clean/
+export (no hard process kill; pre-load budgets bound work). The 256 MB plugin process memory is
+a target validated by calibration, not an OS-enforced limit. Cells after computed columns are
+re-checked against the cell limit; files are processed in memory; only one sheet is read per
+call (auto-selection prefers the first sheet with data rows, falling back to header-only only if
+no data sheet exists). Input must be `.csv` or `.xlsx`; GBK/GB18030 CSV supported; output UTF-8
+BOM CSV or XLSX; CSV formula protection modes `quote`/`zwsp` only. Full-width digits,
+percentage/currency conversion and multi-row merged headers are unsupported. Dropping every
+column is an error; if cleaning removes all data rows the tool returns a header-only file with a
+warning, and `inspect_table` can read it.
+
+Column refs use Excel's 1-3 letters
 (case-insensitive); duplicate cells/rows in a worksheet are rejected; output cells after
 computed columns are re-checked against the cell limit. Files are processed in memory and the
 plugin process memory is declared as 256 MB. Only single-sheet reading is supported per call;

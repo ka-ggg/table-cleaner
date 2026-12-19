@@ -22,27 +22,30 @@ to any third party.
 - **CSV formula protection:** Exported CSV files enable formula-injection protection by default
   (`quote` mode; `zwsp` is also available), and XLSX cells beginning with formula characters are
   written as text. No mode disables CSV formula protection.
-- **Limits:** To protect the managed runtime, processing is bounded: files up to 10 MB (declared
-  upload size is checked before download), tables up to 10,000 rows (row-number span <= 10,001),
-  200 columns, 20,000 cell elements/cells, single-cell text and headers up to 32,767
-  characters (computed results up to 100 digits), shared-string expansion up to 32 MB, export
-  payload up to 50 MB, selected worksheet and styles each bounded by budgets <= 75,000 elements /
-  110,000 attributes / 20 MB text (scaled with limits), manifest/workbook rels <= 100,000
-  elements and <= 8 MB each, referenced sharedStrings <= 160,000 elements at plugin limits
-  (500,000 global cap), at most 256 worksheets, XLSX uncompressed size up to 16 MB, `header_row`
-  1..10,000, up to 500 rule lines, parameter input up to 64 KB, report output up to 512 KB,
-  and a 30-second total processing timeout. Before parsing, the plugin rebuilds an in-memory
-  sanitized zip with only whitelisted parts (workbook, workbook rels, selected worksheet,
-  styles, referenced shared strings converted to inline strings; mergeCells preserved).
-  VBA macros, ActiveX controls and embedded OLE parts are stripped before parsing and reported
-  as `xlsx_active_content_stripped` (never executed); other non-data parts (docProps,
+- **Limits:** Core library defaults (`cleaning.Limits`): upload 10 MB, rows 500,000, columns
+  1,000, cells 2,000,000, XLSX uncompressed 200 MB, timeout 60 s; derived core XML budgets
+  6,500,000 elements / 9,000,000 attributes / 20 MB text, manifest 100,000 elements/8 MB,
+  referenced sharedStrings 500,000 elements. Plugin overrides: upload 10 MB, rows 10,000,
+  columns 200, cells 20,000, XLSX uncompressed 16 MB, cell/header <= 32,767 chars, computed
+  results <= 100 digits, shared-string/inline expansion <= min(32 MB, upload limit) (10 MB at
+  plugin limits), export payload <= 50 MB; derived plugin XML budgets: selected worksheet and
+  styles each <= 75,000 elements / 110,000 attributes / 20 MB text, manifest/workbook rels
+  <= 100,000 elements and <= 8 MB each, referenced sharedStrings <= 160,000 elements (global
+  cap 500,000), worksheets <= 256, header_row 1..10,000, rule lines <= 500, parameter input
+  <= 64 KB, report output up to 512 KB. XML start tags including xmlns URIs are capped at 4,096
+  bytes; tag names/attribute bytes are budgeted. Timeout is a 30-second cooperative soft
+  deadline shared by preflight/read/clean/export (no hard process kill; pre-load budgets bound
+  work); 256 MB process memory is a calibrated target. Before parsing, an in-memory sanitized
+  zip is built with only whitelisted parts (workbook, workbook rels, selected worksheet, styles,
+  referenced shared strings converted to inline strings; mergeCells preserved). VBA macros
+  (vbaProject), ActiveX controls, ctrlProps and embedded OLE parts are stripped before parsing
+  and reported as `xlsx_active_content_stripped` (never executed); other unread parts (docProps,
   chartsheets, drawings, charts, comments, pivots, external hyperlinks, threaded comments,
-  slicer caches, richData, customXml, unused sharedStrings, themes) and unselected worksheets
-  are not parsed. Only the selected worksheet, styles, manifest/workbook rels and referenced
-  shared strings are budgeted. Exceeding a limit returns an English error and no partial output file;
-  data is not silently truncated. Preflight is scoped to the selected sheet. Removed-row samples
-  follow column lineage (deleted columns never leak, even if a computed/renamed column reuses the
-  name) and warnings do not include original cell values in conversion failures.
+  slicer caches, richData, customXml, themes, unused sharedStrings) and unselected worksheets
+  are not parsed or budgeted. Exceeding a limit returns an English error and no partial output
+  file; data is not silently truncated. Preflight is scoped to the selected sheet. Removed-row
+  samples follow column lineage (deleted columns never leak) and conversion warnings omit
+  original cell values.
 
 If you have questions about this policy, open an issue at
 <https://github.com/ka-ggg/table-cleaner/issues>.

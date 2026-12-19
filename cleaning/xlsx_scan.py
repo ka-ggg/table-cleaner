@@ -139,7 +139,7 @@ class _SafeStream:
         part: str,
         max_bytes: int | None = None,
         *,
-        max_tag_bytes: int | None = 65_536,
+        max_tag_bytes: int | None = 4_096,
         max_quote_bytes: int | None = None,
     ) -> None:
         self.inner = inner
@@ -315,7 +315,7 @@ def _iter_xml(
     *,
     start_callback=None,
     max_depth: int = 64,
-    max_tag_bytes: int | None = 65_536,
+    max_tag_bytes: int | None = 4_096,
     max_quote_bytes: int | None = None,
     budget: _XmlBudget | None = None,
 ):
@@ -397,7 +397,7 @@ class _SharedStringsProvider:
         self.name = "xl/sharedStrings.xml"
         self.exists = self.name in archive.namelist()
         self.max_elements = min(current_max_shared_string_elements(), max(100_000, lim.max_cells * 8))
-        self.max_text = _scaled_xml_budgets(lim)[2]
+        self.max_text = min(_scaled_xml_budgets(lim)[2], lim.max_upload_bytes)
         self.entries: list[tuple[str, int, int, bool]] = []
         self._gen: Generator[tuple[str, int, int, bool], None, None] | None = None
         self._exhausted = False
@@ -518,7 +518,7 @@ def _scan_xlsx_sheet_stats(
     """
     lim = limits or current_limits()
     limit_chars = current_max_cell_chars()
-    expanded_limit = current_max_expanded_bytes()
+    expanded_limit = min(current_max_expanded_bytes(), lim.max_upload_bytes)
     rows = 0
     cols = 1
     row_cells = 0
@@ -570,7 +570,7 @@ def _scan_xlsx_sheet_stats(
                     root = elem
                 sheet_elements += 1
                 sheet_attributes += len(elem.attrib)
-                sheet_text_bytes += sum(
+                sheet_text_bytes += len(tag.encode("utf-8")) + sum(
                     len(str(k).encode("utf-8")) + len(str(v).encode("utf-8")) for k, v in elem.attrib.items()
                 )
                 if sheet_elements > max_xml_elements:

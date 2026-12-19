@@ -44,29 +44,14 @@
 - 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
 - sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
 
-### 架构（PR #26 第八轮复审：净化 zip 管线）
+### 架构（PR #26 第八/九轮复审：净化 zip 管线与预算外维度）
 
-- 预检后重建只含白名单部件的内存净化 zip 再交给 openpyxl/pandas：`[Content_Types].xml`、`_rels/.rels`、最小 `xl/workbook.xml`、最小 workbook rels、选中工作表（仅保留 sheetData 单元格值与 mergeCells；共享串按需转 inlineStr、inline 富文本展平、公式剥离保留缓存值、保留单元格样式索引）、可选 `xl/styles.xml`、保留 date1904。
-- `docProps`、`chartsheets`、`drawings`、`charts`、批注、透视表、外部超链接、`threadedComments`、`slicerCache`、`richData`、`theme`、未引用 sharedStrings、未选工作表不再被解析；清单 `[Content_Types].xml` 直接忽略并重建。
-- sharedStrings 改为按需懒解析：选中表未引用的 88 万共享串完全不读；仅被引用条目解析并内联，仍受元素/文本/深度预算约束。
-- VBA 宏/ActiveX/嵌入 OLE/ctrlProps 在净化时剥离并提示 `xlsx_active_content_stripped`（不再拒绝文件），公开口径写入 README/PRIVACY/zh/YAML。
-- 预检预算仍在加载前拦截：选中表/样式元素/属性/文本预算、清单与 workbook rels 100k 元素/8MB、zip 条目/压缩方式/加密/路径安全；超限不进入 pandas/openpyxl。
-- 新增 `tests/test_review8_fixes_core.py`（净化 zip 白名单、命名部件剥离、88 万共享串懒跳过、ActiveX 剥离、加载前预算、文档口径）；RSS 校准为顶格大文本 clean 子进程 `VmHWM`（约 207MB < 256MB）。
-
-### 修复（PR #26 第七轮复审：全部件预算与 ActiveX 口径）
-
-- 全部非工作表 XML 部件纳入共享聚合预算（含 workbook/styles/theme/docProps/chartsheet/drawing/chart 等），清单/关系部件独立元素预算（100,000 元素、8MB 上限），sharedStrings 元素预算按 Limits 缩放并设 500,000 全局上限；清单/共享串 190 万/88 万元素滥用可快速拒绝。
-- 未选工作表保持仅包级检查；选中工作表使用独立缩放预算。
-- VBA 宏（vbaProject）、ActiveX、嵌入 OLE/ctrlProps 部件与 macroEnabled 内容类型统一拒绝为 `xlsx_active_content`（不读取），写入 README/PRIVACY/zh/YAML 公开口径。（第八轮已改为净化 zip 剥离并提示 `xlsx_active_content_stripped`。）
-- RSS 校准改为顶格大文本 CSV clean（9,999 行 × 2 列、约 8.1MB、~20k 字符×20k 单元格上下限内），子进程读取 `/proc/self/status VmHWM`，避免 ru_maxrss 跨 exec 继承导致 3.11 CI 误报；实测 207MB < 256MB。
-- 文档限额口径修正（报告 512KB、清单/共享串元素预算、聚合预算范围）；修复 zwsp 重复导出叠加；`quote_bytes` 只计引号内内容；支持旧环境变量 `TABLE_CLEANER_MAX_MANIFEST_KB`；删除死代码 `_scan_aux_part`/`tag_len`。
-
-### 修复（PR #26 第三轮复审资源模型与边界）
-
-- CSV 宽行：`_estimate_csv_shape` 逐记录统计最大列数并超限早停，50 万逗号宽行在进入 pandas 前拒绝。
-- XLSX 资源模型：工作表重名拒绝；sharedStrings/workbook/styles 增加元素数/文本字节/文件字节预算；工作表数量上限 256；行号跨度、元素总数、共享字符串展开字节按选中表计数；超 3 字母列引用拒绝；小写引用统一按大写解析；同坐标/同行重复单元格拒绝；自动选表按真实内容行判断（空白行不再骗过）；核心 `scan_part` 缺省加载 sharedStrings。
-- 计算列与导出：结果位数上限 100 位（超限作为可继续警告跳过）；`clean_bytes` 校验清洗后总列数/单元格数；导出预算按所有列实际字符串化字节计算；`to_csv_bytes`/`to_xlsx_bytes` 按列位置处理重复列名（不再 TypeError）。
-- 边界与次要：`inspect_bytes` 与 `load_table` 末端检查总超时；插件参数总量 64KB 与报告输出 512KB 预算；规则计数在解析期逐条生效；`parse_names` 保留全角 `＝`；`parse_pairs` 全角/半角优先级一致；计算列别名占位符避免与真实列名碰撞；改名同源重复给出警告并只采用第一条；公式防护字符集覆盖垂直制表符/全角空格/NUL 等前导可忽略字符；同步脚本拒绝 source 符号链接及 source 内目标；`formula_mode=off` 按规格移除，仅保留 `quote`/`zwsp`（核心 API 兼容保留 off）；补限额/超时默认值断言。
+- 预检后重建只含白名单部件的内存净化 zip 再交给 openpyxl/pandas：`[Content_Types].xml`、`_rels/.rels`、最小 `xl/workbook.xml`、最小 workbook rels、选中工作表（仅保留 sheetData 值与 mergeCells；共享串按需转 inlineStr、inline 富文本展平、公式剥离保留缓存值、保留样式索引）、可选 `xl/styles.xml`、保留 date1904。
+- 未读部件不解析/不进入 pandas：`[Content_Types].xml`、docProps、chartsheets、drawings、charts、批注、透视表、外部超链接、threadedComments、slicerCache、richData、theme、未引用 sharedStrings、未选工作表；共享串懒解析，88 万未引用条目完全不读。
+- VBA 宏（vbaProject）、ActiveX、ctrlProps、嵌入 OLE 部件在净化时剥离并提示 `xlsx_active_content_stripped`，公开口径写入 README/PRIVACY/zh/YAML。
+- 加载前预算：选中表/styles 各自受缩放 XML 预算（插件 75,000 元素 / 110,000 属性 / 20 MB 文本）；清单/workbook rels 100,000 元素且各 8 MB；被引用 sharedStrings 160,000 元素（全局 500,000）；共享串/内联文本展开 <= min(32 MB, 上传上限)；XML 标签（含 xmlns URI）单标签 <= 4,096 字节，标签名/属性值字节计入预算；CSV 宽行流式数字段超限早停；超限在加载前拦截，不进入 pandas/openpyxl。
+- 超时为 30 秒协作式软上限；256 MB 进程内存为校准目标；文档明确 Core 默认、Plugin 覆盖、派生 XML 预算三套口径；计算列全空结果新增 `computed_all_empty` 警告；修复 `quote_bytes` 语义、zwsp 幂等、旧 `TABLE_CLEANER_MAX_MANIFEST_KB` 环境变量兼容；删除旧预检/共享串死代码。
+- 新增 `tests/test_review8_fixes_core.py`、`tests/test_review9_fixes_core.py` 与 `scripts/mutation_check.py` + `scripts/mutation_manifest.json`（可复现变异清单）；RSS 校准改为共享串顶格场景子进程 `/proc/self/status VmHWM`（约 216 MiB < 256 MiB）。
 
 ## [2.5.0] — 2026-11-21
 

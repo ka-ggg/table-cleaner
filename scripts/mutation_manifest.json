@@ -287,5 +287,50 @@
     "tests": [
       "tests/test_review6_guards_plugin.py"
     ]
+  },
+  {
+    "id": "csv-field-guard",
+    "file": "cleaning/io.py",
+    "old": "    if _csv_fields_exceed(text, delimiter, lim.max_cols):",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "shared-expansion-align",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "    expanded_limit = min(current_max_expanded_bytes(), lim.max_upload_bytes)",
+    "new": "    expanded_limit = current_max_expanded_bytes()",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "tag-cap-4096",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "        max_tag_bytes: int | None = 4_096,",
+    "new": "        max_tag_bytes: int | None = 65_536,",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "tag-name-budget",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "                sheet_text_bytes += len(tag.encode(\"utf-8\")) + sum(",
+    "new": "                sheet_text_bytes += sum(",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "computed-empty-warning",
+    "file": "cleaning/transform.py",
+    "old": "    if len(result) and result.isna().all():",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
   }
 ]

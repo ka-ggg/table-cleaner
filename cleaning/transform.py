@@ -464,6 +464,11 @@ def _finalize_computed_column(
         if notices is not None:
             notices.append(Notice("computed_infinite_values", message, {"name": name, "count": infinities}))
     result = _tidy_numbers(result)  # 4.0 → 4：浮点算完把整数值显示回整数
+    if len(result) and result.isna().all():
+        message = f"计算列「{name}」的结果全部为空（可能是参与计算的列都不是数字或都为空），请检查表达式引用的列。"
+        notes.append(message)
+        if notices is not None:
+            notices.append(Notice("computed_all_empty", message, {"name": name}))
     out = df.copy()
     out[name] = result
     return out

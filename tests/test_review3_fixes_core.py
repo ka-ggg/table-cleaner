@@ -54,10 +54,10 @@ def test_csv_wide_row_is_rejected_before_pandas(monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("wide.csv", data)
     assert excinfo.value.code == "limit_cols"
-    assert excinfo.value.params["cols"] >= 2000
+    assert excinfo.value.params["cols"] > cleaning.Limits.from_env().max_cols
 
     estimate = _estimate_csv_shape(data, "utf-8-sig", ",", 1, cleaning.Limits.from_env())
-    assert estimate is not None and estimate[1] >= 2000
+    assert estimate is not None and estimate[1] == cleaning.Limits.from_env().max_cols + 1
 
 
 def test_duplicate_sheet_names_rejected() -> None:

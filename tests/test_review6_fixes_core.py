@@ -165,16 +165,68 @@ def test_unused_shared_strings_do_not_aggregate_into_selected_budget() -> None:
 @pytest.mark.skipif(platform.system() != "Linux", reason="RSS calibration uses Linux VmHWM KB")
 def test_plugin_legal_max_rss_is_under_256mb() -> None:
     script = r"""
-import cleaning
+import io, zipfile, cleaning
 from cleaning import CleanOptions, Limits
 lim = Limits.from_env().with_overrides(max_upload_bytes=10*1024*1024, max_rows=10000, max_cols=200, max_cells=20000, max_xlsx_uncompressed_bytes=16*1024*1024, timeout_seconds=30)
-a = "x" * 404
-b = "y" * 400
-lines = ["a,b\n"] + [f"{a}{i:04d},{b}\n" for i in range(9999)]
-data = "".join(lines).encode("utf-8")
-assert 7 * 1024 * 1024 < len(data) <= 10 * 1024 * 1024
-r = cleaning.clean_bytes("big.csv", data, CleanOptions(), limits=lim)
-assert len(r.data) > 7 * 1024 * 1024
+rows, cols = 100, 200
+cells = rows * cols
+shared_entries = []
+for i in range(cells):
+    s = "x" * 516 + f"{i:04d}"
+    shared_entries.append(f'<si><t xml:space="preserve">{s}</t></si>')
+shared = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+          '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' + "".join(shared_entries) + '</sst>').encode()
+col_letters = []
+for c in range(cols):
+    n = c + 1
+    name = ""
+    while n:
+        n, rem = divmod(n - 1, 26)
+        name = chr(65 + rem) + name
+    col_letters.append(name)
+rows_xml = []
+idx = 0
+for r in range(1, rows + 1):
+    cells_xml = []
+    for c in range(cols):
+        cells_xml.append(f'<c r="{col_letters[c]}{r}" t="s"><v>{idx}</v></c>')
+        idx += 1
+    rows_xml.append(f'<row r="{r}">' + "".join(cells_xml) + "</row>")
+sheet = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+         '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>'
+         + "".join(rows_xml) + '</sheetData></worksheet>').encode()
+ct = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      '<Default Extension="xml" ContentType="application/xml"/>'
+      '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+      '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+      '</Types>').encode()
+root_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+             '</Relationships>').encode()
+wb = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+      '<sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>').encode()
+wb_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+           '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+           '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+           '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/>'
+           '</Relationships>').encode()
+buf = io.BytesIO()
+with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+    z.writestr("[Content_Types].xml", ct)
+    z.writestr("_rels/.rels", root_rels)
+    z.writestr("xl/workbook.xml", wb)
+    z.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+    z.writestr("xl/worksheets/sheet1.xml", sheet)
+    z.writestr("xl/sharedStrings.xml", shared)
+data = buf.getvalue()
+assert 10 * 1024 * 1024 < len(shared) + len(sheet) < 16 * 1024 * 1024
+r = cleaning.clean_bytes("top.xlsx", data, CleanOptions(), limits=lim)
+assert len(r.data) > 10_000_000
 hwm = next(line for line in open("/proc/self/status") if line.startswith("VmHWM:"))
 print(int(hwm.split()[1]))
 """
@@ -183,7 +235,7 @@ print(int(hwm.split()[1]))
         cwd=PROJECT_ROOT,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=90,
         check=True,
     )
     rss_kb = int(result.stdout.strip().splitlines()[-1])

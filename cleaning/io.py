@@ -164,6 +164,34 @@ def _detect_delimiter(text: str) -> str:
     return delimiter if len(header) > 1 else ","
 
 
+def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
+    """流式数字段：任一条记录在引用外出现超过 max_cols 个分隔符就立刻停止，不物化整行。"""
+    fields = 1
+    quoted = False
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if quoted:
+            if char == '"':
+                if index + 1 < length and text[index + 1] == '"':
+                    index += 2
+                    continue
+                quoted = False
+        elif char == '"':
+            quoted = True
+        elif char == delimiter:
+            fields += 1
+            if fields > max_cols:
+                return True
+        elif char == "\n" or char == "\r":
+            if char == "\r" and index + 1 < length and text[index + 1] == "\n":
+                index += 1
+            fields = 1
+        index += 1
+    return False
+
+
 def _estimate_csv_shape(
     data: bytes,
     encoding: str,
@@ -180,6 +208,8 @@ def _estimate_csv_shape(
     """
     lim = limits or current_limits()
     text = data.decode(encoding, errors="ignore")
+    if _csv_fields_exceed(text, delimiter, lim.max_cols):
+        return 0, lim.max_cols + 1  # 宽行早停：不创建字段列表，也不进入 pandas
     reader = csv.reader(StringIO(text), delimiter=delimiter)
     try:
         header = next(reader)

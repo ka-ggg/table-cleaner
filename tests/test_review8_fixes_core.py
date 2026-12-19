@@ -184,7 +184,7 @@ def test_docs_limits_and_active_policy_align_with_code() -> None:
     assert "report output <= 512 KB" in readme
     assert "report output up to 512 KB" in privacy
     assert "报告输出 ≤ 512 KB" in zh
-    assert "report <= 512 KB" in yaml
+    assert "report output <= 512 KB" in yaml
     assert "VBA" in readme and "ActiveX" in readme
     assert "VBA" in privacy and "ActiveX" in privacy
     assert "VBA" in zh and "ActiveX" in zh

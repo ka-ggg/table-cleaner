@@ -4,6 +4,22 @@
 > `__all__` 之外的名字一律视为内部实现，不承诺兼容。旧版 `from cleaning import ...`
 > 的导入路径保持可用；新增导出只增不删。
 
+## 预算真相（Core / Plugin / 派生 XML）
+
+- **Core defaults（`cleaning.Limits`）**：上传 10 MB、行 500,000、列 1,000、单元格 2,000,000、
+  XLSX 解压 200 MB、超时 60 秒；核心派生 XML 预算：选中表/styles 各 6,500,000 元素 /
+  9,000,000 属性 / 20 MB 文本；清单/workbook rels 100,000 元素且各 8 MB；被引用 sharedStrings
+  500,000 元素；导出 50 MB。
+- **Plugin overrides**：上传 10 MB、行 10,000、列 200、单元格 20,000、XLSX 解压 16 MB、
+  `header_row` 10,000、规则 500、参数 64 KB、报告 512 KB、超时 30 秒（协作式软上限，无硬杀）；
+  派生 XML 预算：选中表/styles 各 75,000 元素 / 110,000 属性 / 20 MB 文本；清单/workbook rels
+  100,000 元素且各 8 MB；被引用 sharedStrings 160,000 元素（全局上限 500,000）；共享串/内联展开
+  <= min(32 MB, 上传上限)。
+- **Derived XML budgets**：选中表/styles 与清单/共享串分别计数；未读部件（docProps/chartsheets/
+  drawings/comments/pivots/themes/未引用 sharedStrings/未选表等）不解析；VBA/ActiveX/ctrlProps/
+  嵌入 OLE 剥离并提示 `xlsx_active_content_stripped`；XML 起始标签（含 xmlns URI）上限 4,096 字节；
+  标签名与属性值字节计入预算；256 MB 进程内存是校准目标而非 OS 硬限制。
+
 ## 1. 边界与承诺
 
 - **入口层**：`app.py`（Streamlit）、`table-cleaner`（CLI）、`table-cleaner-api`（本地 HTTP）
@@ -22,7 +38,7 @@
 | 名字 | 用途 |
 | --- | --- |
 | `__version__` | 包版本字符串，当前 `2.5.0` |
-| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_CELL_CHARS` / `MAX_EXPANDED_BYTES` / `MAX_EXPORT_BYTES` / `MAX_AUX_ELEMENTS` / `MAX_AUX_TEXT_BYTES` / `MAX_SHEETS` / `MAX_MANIFEST_BYTES` / `MAX_MANIFEST_ELEMENTS` / `MAX_SHARED_STRINGS_ELEMENTS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖（单格/表头 32767 不截断、共享字符串展开 32MB、导出总量 50MB、辅助部件 100 万元素/32MB、工作表 256 个） |
+| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_CELL_CHARS` / `MAX_EXPANDED_BYTES` / `MAX_EXPORT_BYTES` / `MAX_AUX_ELEMENTS` / `MAX_AUX_TEXT_BYTES` / `MAX_SHEETS` / `MAX_MANIFEST_BYTES` / `MAX_MANIFEST_ELEMENTS` / `MAX_SHARED_STRINGS_ELEMENTS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖（单格/表头 32767 不截断、共享串展开 min(32MB, 上传上限)、导出总量 50MB、工作表 256 个、清单 100k 元素/8MB、被引用 sharedStrings 全局 500k 元素） |
 | `API_MAX_JOBS` / `API_MAX_BODY_BYTES` / `API_READ_TIMEOUT_SECONDS` | 本地 HTTP API 雏形的内存任务数、请求体上限、正文读取超时 |
 | `EXCEL_MAX_ROWS` / `EXCEL_MAX_COLS` | Excel 格式硬上限，导出时使用 |
 | `CHUNK_ROWS` / `CHUNK_THRESHOLD_ROWS` / `DEFAULT_TIMEOUT_SECONDS` | 分块与硬超时默认值 |
