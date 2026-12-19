@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .errors import Deadline, TableError
+from .limits import current_max_cell_chars, header_too_large
 from .notices import Notice
 from .rules import CleanReport, clean_report
 
@@ -137,9 +138,11 @@ def parse_pairs(text: str, example: str = "旧列名=新列名") -> tuple[tuple[
     """
     pairs: list[tuple[str, str]] = []
     for lineno, raw in enumerate((text or "").splitlines(), 1):
-        line = raw.replace("＝", "=").strip()
+        line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        if "=" not in line:
+            line = line.replace("＝", "=")
         if "=" not in line:
             raise TableError(
                 f"第 {lineno} 行「{line}」缺少等号，格式应为「{example}」。",
@@ -158,11 +161,13 @@ def parse_pairs(text: str, example: str = "旧列名=新列名") -> tuple[tuple[
 
 
 def parse_names(text: str) -> tuple[str, ...]:
-    """把「每行一个列名」的文本解析成有序、去重后的元组。"""
+    """把「每行一个列名」的文本解析成有序、去重后的元组（不改写列名里的全角＝）。"""
     names: list[str] = []
+    seen: set[str] = set()
     for raw in (text or "").splitlines():
-        name = raw.replace("＝", "").strip()
-        if name and name not in names and not name.startswith("#"):
+        name = raw.strip()
+        if name and name not in seen and not name.startswith("#"):
+            seen.add(name)
             names.append(name)
     return tuple(names)
 
@@ -441,6 +446,8 @@ def _add_computed_column_detailed(df: pd.DataFrame, name: str, expr: str, notice
             )
         )
         return df
+    if len(name) > current_max_cell_chars():
+        raise header_too_large(len(name))
     if name in df.columns:
         notices.append(
             Notice(
@@ -613,6 +620,8 @@ def _apply_transforms_detailed(
                     )
                 )
                 continue
+            if len(new) > current_max_cell_chars():
+                raise header_too_large(len(new))
             owner = target_owner.get(new)
             if owner is not None and owner != old:
                 raise TableError(

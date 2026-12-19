@@ -19,7 +19,13 @@ from typing import Sequence
 import pandas as pd
 
 from .errors import TableError
-from .limits import EXCEL_MAX_COLS, EXCEL_MAX_ROWS, current_max_cell_chars
+from .limits import (
+    EXCEL_MAX_COLS,
+    EXCEL_MAX_ROWS,
+    current_max_cell_chars,
+    current_max_export_bytes,
+    header_too_large,
+)
 from .rules import _is_text_column, _looks_like_formula
 from .transform import numeric_series
 
@@ -79,12 +85,46 @@ def shield_csv_formulas(df: pd.DataFrame, mode: bool | str = "quote") -> pd.Data
     return out
 
 
+def _check_header_lengths(df: pd.DataFrame) -> None:
+    limit = current_max_cell_chars()
+    for column in df.columns:
+        if len(str(column)) > limit:
+            raise header_too_large(len(str(column)), limit)
+
+
+def _check_export_budget(df: pd.DataFrame) -> None:
+    limit = current_max_export_bytes()
+    total = sum(len(str(column).encode("utf-8")) for column in df.columns)
+    if total > limit:
+        raise TableError(
+            f"导出内容总量约 {total:,} 字节，超过上限 {limit:,} 字节；请拆分后再导出。",
+            code="export_too_large",
+            params={"bytes": total, "limit": limit},
+        )
+    for column in df.columns:
+        series = df[column]
+        if _is_text_column(series):
+            values = series.dropna()
+            if len(values):
+                total += int(values.astype(str).map(lambda value: len(value.encode("utf-8"))).sum())
+        else:
+            total += len(series) * 8
+        if total > limit:
+            raise TableError(
+                f"导出内容总量约 {total:,} 字节，超过上限 {limit:,} 字节；请拆分后再导出。",
+                code="export_too_large",
+                params={"bytes": total, "limit": limit},
+            )
+
+
 def to_csv_bytes(df: pd.DataFrame, neutralize_formulas: bool | str = True) -> bytes:
     """导出 CSV；带 BOM，Excel 直接打开中文不乱码。
 
     neutralize_formulas 兼容旧值：True = quote（加英文单引号）、False = off，
     也可以直接传 "quote" / "zwsp" / "off"。
     """
+    _check_header_lengths(df)
+    _check_export_budget(df)
     out = shield_csv_formulas(df, neutralize_formulas)
     return out.to_csv(index=False).encode("utf-8-sig")
 
@@ -158,7 +198,9 @@ def to_xlsx_bytes(df: pd.DataFrame, number_mode: str = "text") -> bytes:
             code="invalid_number_mode",
             params={"mode": str(number_mode)},
         )
+    _check_header_lengths(df)
     _check_xlsx_cell_lengths(df)
+    _check_export_budget(df)
     if len(df) > EXCEL_MAX_ROWS - 1 or df.shape[1] > EXCEL_MAX_COLS:
         raise TableError(
             f"数据超出了 Excel 的上限（{EXCEL_MAX_ROWS} 行 / {EXCEL_MAX_COLS} 列，含表头），请改用 CSV 下载。",

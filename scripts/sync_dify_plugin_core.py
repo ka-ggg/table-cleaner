@@ -41,11 +41,16 @@ def _runtime_files(source: Path) -> dict[str, Path]:
 
 def _safe_destination(source: Path, dest: Path) -> Path:
     resolved_source = source.resolve()
+    for part in (dest, *dest.parents):
+        if part.is_symlink():
+            raise SystemExit(f"Refusing to use a destination path containing a symlink: {part}")
     if dest.is_symlink():
         raise SystemExit(f"Refusing to use a symlink destination: {dest}")
     resolved_dest = dest.resolve()
     if resolved_dest == resolved_source or resolved_dest in resolved_source.parents:
         raise SystemExit(f"Refusing to sync into a source/ancestor path: {resolved_dest}")
+    if resolved_source in resolved_dest.parents:
+        raise SystemExit(f"Refusing to sync into a path inside the source directory: {resolved_dest}")
     if resolved_dest == REPO_ROOT.resolve() or resolved_dest == Path("/"):
         raise SystemExit(f"Refusing to sync into unsafe directory: {resolved_dest}")
     return resolved_dest

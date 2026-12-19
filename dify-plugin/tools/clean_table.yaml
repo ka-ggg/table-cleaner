@@ -24,7 +24,7 @@ description:
     (files/blob), an English report (text), and stable JSON: rows_before, rows_after, steps
     (list of key/removed), warnings, sheet_name, export_format, filename, removed_sample.
     Limits: file size <= 10 MB, rows <= 100000, columns <= 1000, cells <= 1000000,
-    single cell <= 32767 characters, XLSX uncompressed size <= 100 MB, header_row 1..10000, total rule lines <= 500, timeout 30 seconds total.
+    single cell/header <= 32767 characters, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, XLSX uncompressed size <= 100 MB, header_row 1..10000, total rule lines <= 500, timeout 30 seconds total.
 parameters:
   - name: file
     type: file
@@ -221,11 +221,11 @@ parameters:
       en_US: CSV Formula Protection
       zh_Hans: CSV 公式注入防护
     human_description:
-      en_US: 'quote: prefix risky cells (.=+-@) with an apostrophe; zwsp: prefix with a zero-width space; off: disable.'
-      zh_Hans: 'quote：给危险开头的单元格加单引号；zwsp：加零宽空格；off：关闭防护。'
+      en_US: 'quote: prefix risky cells (.=+-@) with an apostrophe; zwsp: prefix with a zero-width space.'
+      zh_Hans: 'quote：给危险开头的单元格加单引号；zwsp：加零宽空格。'
     llm_description: >-
       CSV formula-injection protection mode. quote prefixes risky cells with an apostrophe
-      (best compatibility), zwsp prefixes with a zero-width space, off disables protection.
+      (best compatibility), zwsp prefixes with a zero-width space. Protection cannot be disabled.
     options:
       - value: quote
         label:
@@ -235,10 +235,6 @@ parameters:
         label:
           en_US: zwsp (zero-width space prefix)
           zh_Hans: zwsp（零宽空格前缀）
-      - value: "off"
-        label:
-          en_US: off (no protection)
-          zh_Hans: off（关闭防护）
     default: quote
     form: llm
   - name: number_mode

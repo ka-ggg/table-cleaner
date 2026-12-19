@@ -142,7 +142,7 @@ def test_cell_length_limit_rejects_xlsx_csv_and_xlsx_export(monkeypatch: pytest.
     xlsx = _xlsx({"S": [["a"], ["x" * 20]]})
     monkeypatch.setattr(cleaning, "MAX_CELL_CHARS", 10)
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("long-cell.xlsx", xlsx)
+        cleaning.load_table("long-cell.xlsx", xlsx, sheet="S")
     assert excinfo.value.code == "cell_too_large"
     assert excinfo.value.params["limit"] == 10
 

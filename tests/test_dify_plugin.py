@@ -195,7 +195,7 @@ def test_tool_yaml_declares_expected_parameters_in_english() -> None:
     assert clean_params["export_format"]["default"] == "auto"
     assert [o["value"] for o in clean_params["export_format"]["options"]] == ["auto", "csv", "xlsx"]
     assert clean_params["formula_mode"]["default"] == "quote"
-    assert [o["value"] for o in clean_params["formula_mode"]["options"]] == ["quote", "zwsp", "off"]
+    assert [o["value"] for o in clean_params["formula_mode"]["options"]] == ["quote", "zwsp"]
     assert clean_params["number_mode"]["default"] == "text"
     assert [o["value"] for o in clean_params["number_mode"]["options"]] == ["text", "number"]
     assert clean_yaml["extra"]["python"]["source"] == "tools/clean_table.py"
@@ -509,8 +509,8 @@ def test_clean_table_formula_modes_and_zwsp() -> None:
     zwsp = _run_ok(CleanTableTool, {"file": FakeFile("f.csv", data), "formula_mode": "zwsp"})
     assert "\u200b=1+1" in zwsp["blob"][0].message.blob.decode("utf-8-sig")
 
-    off = _run_ok(CleanTableTool, {"file": FakeFile("f.csv", data), "formula_mode": "off"})
-    assert "\n=1+1," in off["blob"][0].message.blob.decode("utf-8-sig")
+    off_text, off_error = _run_error(CleanTableTool, {"file": FakeFile("f.csv", data), "formula_mode": "off"})
+    assert off_error["code"] == "invalid_parameter" and "formula_mode" in off_text
 
 
 def test_clean_table_removed_sample_is_capped_at_five_rows() -> None:

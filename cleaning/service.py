@@ -102,16 +102,41 @@ def _sample_value(value: object) -> object:
     return str(value)
 
 
+def _surviving_columns(columns: Iterable[object], ops: ColumnOps) -> dict[str, str]:
+    """按列血缘算出「原始列名 → 最终列名」的存活映射（已删列不在其中）。
+
+    不按最终列名反推：删掉 secret 后再计算/改名列也叫 secret 时，原 secret 列身份已消失，
+    绝不能凭名字相同把原值带出来。
+    """
+    identity = {str(column): str(column) for column in columns}  # 当前列名 → 原始列身份
+    for dropped in ops.drop:
+        identity.pop(str(dropped), None)
+    rename_map: dict[str, str] = {}
+    targets: set[str] = set()
+    for old, new in ops.rename:
+        old_s, new_s = str(old), str(new)
+        if old_s not in identity:
+            continue
+        if new_s in identity and new_s != old_s:
+            continue
+        if new_s in targets:
+            continue
+        rename_map[old_s] = new_s
+        targets.add(new_s)
+    final_by_identity: dict[str, str] = {}
+    for current, original in identity.items():
+        final_name = rename_map.get(current, current)
+        final_by_identity[original] = final_name
+    return final_by_identity
+
+
 def _removed_sample(
     removed: pd.DataFrame,
-    final_columns: Iterable[str],
-    rename: tuple[tuple[str, str], ...] = (),
+    surviving: dict[str, str],
 ) -> tuple[dict[str, object], ...]:
-    """把被删样例行转成可 JSON 序列化的结构；只保留最终仍存在的列（已删列不带出原值）。"""
+    """把被删样例行转成可 JSON 序列化的结构；只按原始列身份保留存活列，已删列不带出原值。"""
     if removed.empty:
         return ()
-    final_names = {str(column) for column in final_columns}
-    rename_map = {str(old): str(new) for old, new in rename}
     records: list[dict[str, object]] = []
     for index, row in removed.iterrows():
         reason_label = str(row.get("删除原因", ""))
@@ -119,14 +144,10 @@ def _removed_sample(
         for column in removed.columns:
             if column == "删除原因":
                 continue
-            name = str(column)
-            if name in final_names:
-                target = name
-            elif rename_map.get(name, name) in final_names:
-                target = rename_map[name]
-            else:
+            original = str(column)
+            if original not in surviving:
                 continue  # 该列已被删除或未进入最终表，不带出原值
-            values[target] = _sample_value(row[column])
+            values[surviving[original]] = _sample_value(row[column])
         records.append(
             {
                 "row_number": int(index) + 1,
@@ -201,7 +222,7 @@ def clean_bytes(
         step_items=report.step_items,
         notice_items=tuple(report.notice_items),
         load_notice_items=tuple(loaded.notice_items),
-        removed_sample=_removed_sample(report.removed, report.df.columns, options.columns.rename),
+        removed_sample=_removed_sample(report.removed, _surviving_columns(loaded.df.columns, options.columns)),
     )
 
 

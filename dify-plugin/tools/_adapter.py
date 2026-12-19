@@ -65,6 +65,22 @@ MIME_TYPES = {
 _DELIMITER_NAMES = {",": "comma", ";": "semicolon", "\t": "tab", "|": "pipe"}
 
 
+class _EntryBudget:
+    """Entry budget: consume per parsed entry and reject oversized input before O(n^2) parsing."""
+
+    def __init__(self, limit: int = MAX_RULE_ENTRIES) -> None:
+        self.limit = limit
+        self.used = 0
+
+    def consume(self, name: str) -> None:
+        self.used += 1
+        if self.used > self.limit:
+            raise PluginError(
+                f"Too many rule entries across rule parameters: {self.used} (limit {self.limit}); "
+                f"parameter `{name}` exceeded the limit. Reduce the number of rule lines / computed columns."
+            )
+
+
 class PluginError(Exception):
     """User-facing English parameter/processing error with a stable code."""
 
@@ -204,23 +220,28 @@ def _parse_select(parameters: dict[str, Any], name: str, allowed: tuple[str, ...
     return text
 
 
-def _parse_column_list(parameters: dict[str, Any], name: str) -> tuple[str, ...]:
+def _parse_column_list(parameters: dict[str, Any], name: str, budget: _EntryBudget) -> tuple[str, ...]:
     raw = parameters.get(name)
     if raw is None:
         return ()
     if not isinstance(raw, str):
         raise PluginError(f"`{name}` must be text with one column name per line.")
     names: list[str] = []
+    seen: set[str] = set()
     for raw_line in raw.splitlines():
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line not in names:
+        budget.consume(name)
+        if line not in seen:
+            seen.add(line)
             names.append(line)
     return tuple(names)
 
 
-def _parse_pairs(parameters: dict[str, Any], name: str, example: str, *, computed: bool) -> tuple[tuple[str, str], ...]:
+def _parse_pairs(
+    parameters: dict[str, Any], name: str, example: str, *, computed: bool, budget: _EntryBudget
+) -> tuple[tuple[str, str], ...]:
     raw = parameters.get(name)
     if raw is None:
         return ()
@@ -231,6 +252,7 @@ def _parse_pairs(parameters: dict[str, Any], name: str, example: str, *, compute
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
+        budget.consume(name)
         if "=" not in line:
             line = line.replace("＝", "=")
         if "=" not in line:
@@ -266,6 +288,16 @@ def _english_limit_reason(code: str, params: dict[str, Any]) -> str | None:
         return (
             f"the table has {params.get('cells', 0):,} cells, exceeding the limit of {params.get('limit', 0):,} cells"
         )
+    if code == "cell_too_large":
+        return f"a cell has {params.get('length', 0):,} characters, exceeding the limit of {params.get('limit', 0):,}"
+    if code == "limit_row_span":
+        return f"a row number ({params.get('row', 0):,}) is beyond the row limit ({params.get('limit', 0):,})"
+    if code == "limit_expanded_bytes":
+        return (
+            f"cell text expands to {params.get('bytes', 0):,} bytes, exceeding the limit of {params.get('limit', 0):,}"
+        )
+    if code == "header_too_large":
+        return f"a header has {params.get('length', 0):,} characters, exceeding the limit of {params.get('limit', 0):,}"
     return None
 
 
@@ -339,7 +371,7 @@ _ERROR_MESSAGES: dict[str, Any] = {
     "invalid_export_format": lambda p: (
         f"`export_format` must be one of: auto, csv, xlsx. Got {p.get('export_format', '')!r}."
     ),
-    "invalid_formula_mode": lambda p: f"`formula_mode` must be one of: quote, zwsp, off. Got {p.get('mode', '')!r}.",
+    "invalid_formula_mode": lambda p: f"`formula_mode` must be one of: quote, zwsp. Got {p.get('mode', '')!r}.",
     "invalid_number_mode": lambda p: f"`number_mode` must be one of: text, number. Got {p.get('mode', '')!r}.",
     "duplicate_rename_target": lambda p: (
         f'Renaming would create duplicate column "{p.get("target", "")}" from columns '
@@ -353,6 +385,22 @@ _ERROR_MESSAGES: dict[str, Any] = {
     "cell_too_large": lambda p: (
         f"A cell contains {p.get('length', 0):,} characters, which exceeds the limit of "
         f"{p.get('limit', 0):,} characters. Shorten the cell and try again."
+    ),
+    "header_too_large": lambda p: (
+        f"A column header contains {p.get('length', 0):,} characters, which exceeds the limit of "
+        f"{p.get('limit', 0):,} characters. Shorten the column name and try again."
+    ),
+    "export_too_large": lambda p: (
+        f"The export would be about {p.get('bytes', 0):,} bytes, which exceeds the limit of "
+        f"{p.get('limit', 0):,} bytes. Split the table before exporting."
+    ),
+    "limit_row_span": lambda p: (
+        f"A worksheet row number ({p.get('row', 0):,}) is beyond the allowed range (limit {p.get('limit', 0):,}); "
+        "remove blank rows or split the file."
+    ),
+    "limit_expanded_bytes": lambda p: (
+        f"Cell text expands to about {p.get('bytes', 0):,} bytes (shared-string references), exceeding the "
+        f"limit of {p.get('limit', 0):,} bytes. Split the file."
     ),
 }
 
@@ -543,26 +591,35 @@ def output_filename(source_name: str, extension: str, now: datetime | None = Non
     return f"cleaned_{_ascii_stem(source_name)}_{stamp}.{extension}"
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#+!|<>~])")
+
+
+def _md(value: object) -> str:
+    """Escape user-controlled text for Markdown reports (JSON stays structured/raw)."""
+    text = str(value).replace("\r", " ").replace("\n", " ").replace("\t", " ")
+    return _MD_SPECIAL.sub(r"\\\1", text)
+
+
 def render_inspect_report(result: Any) -> str:
     lines = [
         "# Table Inspection Report",
         "",
-        f"- File: {result.filename}",
+        f"- File: {_md(result.filename)}",
     ]
     if result.sheet_name:
-        lines.append(f"- Worksheet: {result.sheet_name}")
+        lines.append(f"- Worksheet: {_md(result.sheet_name)}")
     lines.extend(
         [
             f"- Rows: {result.rows:,}",
             f"- Columns: {result.cols:,}",
-            f"- Column names: {', '.join(result.columns)}",
+            f"- Column names: {', '.join(_md(name) for name in result.columns)}",
             "",
             "## Missing Values",
         ]
     )
     missing_items = [(column, count) for column, count in result.missing.items() if count]
     if missing_items:
-        lines.extend(f"- {column}: {count:,} missing cell(s)" for column, count in missing_items)
+        lines.extend(f"- {_md(column)}: {count:,} missing cell(s)" for column, count in missing_items)
     else:
         lines.append("- No missing cells.")
     lines.extend(
@@ -575,13 +632,13 @@ def render_inspect_report(result: Any) -> str:
                 f"leading/trailing spaces: {counts.get('leading_trailing_spaces', 0):,}; "
                 f"formula-like: {counts.get('formula_like', 0):,}"
             )
-            lines.append(f"- {column}: {detail}")
+            lines.append(f"- {_md(column)}: {detail}")
     else:
         lines.append("- No leading/trailing spaces or formula-like values detected.")
     lines.extend(["", "## Warnings"])
     warnings = render_warnings(result.load_notice_items)
     if warnings:
-        lines.extend(f"- {warning}" for warning in warnings)
+        lines.extend(f"- {_md(warning)}" for warning in warnings)
     else:
         lines.append("- None.")
     return "\n".join(lines) + "\n"
@@ -623,12 +680,12 @@ def render_clean_report(result: Any, output_name: str, formula_mode: str) -> str
     lines = [
         "# Cleaning Report",
         "",
-        f"- Source: {result.source}",
-        f"- Output file: {output_name}",
-        f"- Export format: {result.export_format}",
+        f"- Source: {_md(result.source)}",
+        f"- Output file: {_md(output_name)}",
+        f"- Export format: {_md(result.export_format)}",
     ]
     if result.sheet_name:
-        lines.append(f"- Worksheet: {result.sheet_name}")
+        lines.append(f"- Worksheet: {_md(result.sheet_name)}")
     lines.extend(
         [
             f"- Rows before: {result.rows_before:,}",
@@ -648,7 +705,7 @@ def render_clean_report(result: Any, output_name: str, formula_mode: str) -> str
     warnings = _clean_warnings(result)
     lines.extend(["", "## Warnings"])
     if warnings:
-        lines.extend(f"- {warning}" for warning in warnings)
+        lines.extend(f"- {_md(warning)}" for warning in warnings)
     else:
         lines.append("- None.")
     if result.removed_sample:
@@ -656,10 +713,10 @@ def render_clean_report(result: Any, output_name: str, formula_mode: str) -> str
         for item in result.removed_sample:
             values = item.get("values", {})
             if isinstance(values, dict):
-                value_text = ", ".join(f"{key}={value}" for key, value in values.items())
+                value_text = ", ".join(f"{_md(key)}={_md(value)}" for key, value in values.items())
             else:
-                value_text = str(values)
-            lines.append(f"- Row {item.get('row_number')}: {item.get('reason')} ({value_text})")
+                value_text = _md(values)
+            lines.append(f"- Row {item.get('row_number')}: {_md(item.get('reason'))} ({value_text})")
     return "\n".join(lines) + "\n"
 
 
@@ -709,22 +766,15 @@ def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
     header_row = _parse_header_row(parameters)
     export_format = _resolve_export_format(parameters, filename)
 
-    dedupe_on = _parse_column_list(parameters, "dedupe_on_columns")
-    drop_missing = _parse_column_list(parameters, "drop_missing_in_columns")
-    rename = _parse_pairs(parameters, "rename_columns", "old=new", computed=False)
-    drop = _parse_column_list(parameters, "drop_columns")
-    order = _parse_column_list(parameters, "order_columns")
-    to_number = _parse_column_list(parameters, "to_number_columns")
-    to_date = _parse_column_list(parameters, "to_date_columns")
-    computed = _parse_pairs(parameters, "computed_columns", "new=expression", computed=True)
-    total_entries = sum(
-        len(items) for items in (dedupe_on, drop_missing, rename, drop, order, to_number, to_date, computed)
-    )
-    if total_entries > MAX_RULE_ENTRIES:
-        raise PluginError(
-            f"Too many rule entries across rule parameters: {total_entries} (limit {MAX_RULE_ENTRIES}). "
-            "Reduce the number of rule lines / computed columns."
-        )
+    budget = _EntryBudget()
+    dedupe_on = _parse_column_list(parameters, "dedupe_on_columns", budget)
+    drop_missing = _parse_column_list(parameters, "drop_missing_in_columns", budget)
+    rename = _parse_pairs(parameters, "rename_columns", "old=new", computed=False, budget=budget)
+    drop = _parse_column_list(parameters, "drop_columns", budget)
+    order = _parse_column_list(parameters, "order_columns", budget)
+    to_number = _parse_column_list(parameters, "to_number_columns", budget)
+    to_date = _parse_column_list(parameters, "to_date_columns", budget)
+    computed = _parse_pairs(parameters, "computed_columns", "new=expression", computed=True, budget=budget)
     options = CleanOptions(
         header_row=header_row,
         drop_duplicates=_parse_bool(parameters, "drop_duplicates"),
@@ -739,7 +789,7 @@ def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
             computed=computed,
         ),
     )
-    formula_mode = _parse_select(parameters, "formula_mode", ("quote", "zwsp", "off"), "quote")
+    formula_mode = _parse_select(parameters, "formula_mode", ("quote", "zwsp"), "quote")
     number_mode = _parse_select(parameters, "number_mode", ("text", "number"), "text")
 
     try:

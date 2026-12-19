@@ -34,6 +34,16 @@
 - 限额/超时：插件用上传元数据 `size` 在下载前预检 10 MB；`clean_bytes` 用单个 `Deadline` 覆盖读取/清洗/导出；插件新增 `header_row` 上界 10000 与规则总条数 500 上限。
 - 兼容与文档：`LoadedTable` / `CleanReport` 改为保持旧 4 元组解包的 tuple 子类（`notice_items` 为附加属性）；同步脚本清理目标前校验符号链接/文件类型/目录名；API.md、README、PRIVACY、工具 YAML 限额同步更新。
 
+### 修复（PR #26 全套复审阻塞项）
+
+- `removed_sample` 改为按列血缘追踪：删 `secret` 后再计算/改名出同名 `secret` 不会把已删列原值带进报告或 JSON。
+- 自动选表：有数据行的工作表优先，找不到才回退只有表头的工作表；`allow_empty` 不再让第一张表头表遮住后面的数据表。
+- 表头/新列名超长（> `MAX_CELL_CHARS`）在读取、改名、计算列和导出时明确报 `header_too_large`，不再被 XLSX 静默截断。
+- XLSX 预检按选中表范围执行：未选表的超长格/未引用 sharedString 不再让正常表打不开；跳过语义保留。
+- 预检资源模型：新增行号跨度（`limit_row_span`）、单元格元素总数（`limit_cells`，含同坐标重复）、共享字符串引用展开字节（`limit_expanded_bytes`，默认 32MB）与导出总字节预算（`export_too_large`，默认 50MB）。
+- 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
+- sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
+
 ## [2.5.0] — 2026-11-21
 
 > 交互与发现性版本：**清洗语义、默认值、上限、公共 API、引擎与 DSL 均未变**，CLI / HTTP API /

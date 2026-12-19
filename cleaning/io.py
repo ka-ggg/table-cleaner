@@ -6,11 +6,12 @@ import csv
 import re
 import zipfile
 from io import BytesIO, StringIO
+from typing import Any
 
 import pandas as pd
 
 from .errors import Deadline, TableError
-from .limits import Limits, check_shape_limits, current_limits, current_max_cell_chars
+from .limits import Limits, check_shape_limits, current_limits, current_max_cell_chars, header_too_large
 from .notices import Notice
 from .xlsx_scan import (
     _cell_too_large,
@@ -30,6 +31,8 @@ _UNNAMED_RE = re.compile(r"Unnamed: \d+")
 class LoadedTable(tuple):
     """读取结果：保持旧 4 元组解包兼容，``notice_items`` 作为附加属性。"""
 
+    _fields = ("df", "notes", "sheet_name", "sheet_names")
+    __match_args__ = ("df", "notes", "sheet_name", "sheet_names")
     notice_items: tuple[Notice, ...]
 
     def __new__(
@@ -46,6 +49,32 @@ class LoadedTable(tuple):
 
     def __getnewargs__(self) -> tuple[object, ...]:
         return (self[0], self[1], self[2], self[3])
+
+    def _asdict(self) -> dict[str, object]:
+        return {"df": self[0], "notes": self[1], "sheet_name": self[2], "sheet_names": self[3]}
+
+    def _replace(self, **kwargs: object) -> "LoadedTable":
+        values: dict[str, object] = {
+            "df": self[0],
+            "notes": self[1],
+            "sheet_name": self[2],
+            "sheet_names": self[3],
+        }
+        for key in kwargs:
+            if key not in values:
+                raise ValueError(f"Got unexpected field names: {key!r}")
+        values.update(kwargs)
+        return LoadedTable(
+            values["df"],
+            values["notes"],  # type: ignore[arg-type]
+            values["sheet_name"],  # type: ignore[arg-type]
+            values["sheet_names"],  # type: ignore[arg-type]
+            notice_items=getattr(self, "notice_items", ()),
+        )
+
+    @classmethod
+    def _make(cls, iterable: Any) -> "LoadedTable":
+        return cls(*iterable)
 
     @property
     def df(self) -> pd.DataFrame:
@@ -510,6 +539,9 @@ def _blank_to_na(df: pd.DataFrame) -> pd.DataFrame:
 def _check_cell_lengths(df: pd.DataFrame) -> None:
     """解析后再兜底检查单格文本长度（预检已挡 XLSX；CSV 与公式结果靠这里）。"""
     limit = current_max_cell_chars()
+    for name in df.columns:
+        if len(str(name)) > limit:
+            raise header_too_large(len(str(name)), limit)
     for column in df.columns:
         series = df[column]
         if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):

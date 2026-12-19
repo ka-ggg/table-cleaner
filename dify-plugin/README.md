@@ -43,15 +43,21 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 ## Limits and supported scope
 
 File size <= 10 MB (declared upload size is rejected before download when available); rows
-<= 100,000; columns <= 1,000; cells <= 1,000,000; single cell <= 32,767 characters; XLSX
-uncompressed size <= 100 MB; `header_row` 1..10,000; total rule lines across rule parameters
-<= 500; processing timeout 30 seconds total (preflight, read, clean and export share one
-deadline). Files are processed in memory and the plugin process memory is declared as 256 MB.
-Only single-sheet reading is supported per call. Input must be `.csv` or `.xlsx`. GBK/GB18030 CSV
-input is supported; output is UTF-8 BOM CSV or XLSX. Full-width digits, percentage/currency
-conversion, and multi-row merged headers are not supported in this version. Dropping every
-column is an error; if cleaning removes all data rows the tool returns a header-only file with
-an explicit warning, and `inspect_table` can read such files.
+<= 100,000; row-number span <= 100,001; columns <= 1,000; cell elements <= 1,000,000; single
+cell <= 32,767 characters (headers and renamed columns included); shared-string/inline text
+expansion <= 32 MB; export payload <= 50 MB; XLSX uncompressed size <= 100 MB; `header_row`
+1..10,000; total rule lines across rule parameters <= 500; processing timeout 30 seconds total
+(preflight, read, clean and export share one deadline). Files are processed in memory and the
+plugin process memory is declared as 256 MB. Only single-sheet reading is supported per call;
+preflight only rejects the selected sheet (auto-selection prefers the first sheet with data
+rows, falling back to a header-only sheet only if no data sheet exists). Input must be `.csv`
+or `.xlsx`. GBK/GB18030 CSV input is supported; output is UTF-8 BOM CSV or XLSX. CSV formula
+protection modes are `quote` and `zwsp` (`off` is not exposed to tool callers). Full-width
+digits, percentage/currency conversion, and multi-row merged headers are not supported in this
+version. Dropping every column is an error; if cleaning removes all data rows the tool returns
+a header-only file with an explicit warning, and `inspect_table` can read such files.
+Removed-row samples use column lineage (deleted columns never leak by name collision) and
+text reports escape user-controlled Markdown characters; JSON stays structured.
 
 ## Installation
 

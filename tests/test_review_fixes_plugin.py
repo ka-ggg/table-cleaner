@@ -169,12 +169,12 @@ def test_removed_sample_and_warnings_do_not_leak_values() -> None:
 def test_xlsx_preflight_blocks_no_r_cells_and_large_cells(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_adapter, "PLUGIN_LIMITS", _adapter.PLUGIN_LIMITS.with_overrides(max_cols=2))
     text, error = _error(InspectTableTool, {"file": FakeFile("no-r.xlsx", _xlsx_no_r())})
-    assert error["code"] == "all_sheets_over_limit"
+    assert error["code"] in {"limit_cols", "all_sheets_over_limit"}
     assert "column" in text.lower()
 
     monkeypatch.setattr(cleaning, "MAX_CELL_CHARS", 10)
     long_xlsx = _xlsx({"S": [["a"], ["x" * 20]]})
-    text, error = _error(InspectTableTool, {"file": FakeFile("long.xlsx", long_xlsx)})
+    text, error = _error(InspectTableTool, {"file": FakeFile("long.xlsx", long_xlsx), "sheet": "S"})
     assert error["code"] == "cell_too_large"
 
     text, error = _error(

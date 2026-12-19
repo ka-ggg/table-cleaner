@@ -57,6 +57,10 @@ MAX_CELLS = _ENV_DEFAULTS["max_cells"]
 MAX_XLSX_UNCOMPRESSED_BYTES = _ENV_DEFAULTS["max_xlsx_uncompressed_bytes"]
 # 单个单元格文本长度上限（Excel 单元格硬上限 32767 字符；超过会静默截断/吃内存）
 MAX_CELL_CHARS = _env_int("TABLE_CLEANER_MAX_CELL_CHARS", 32_767)
+# 共享字符串引用/内联文本展开后的总字节预算（防 3KB→GB 级引用放大）
+MAX_EXPANDED_BYTES = _env_int("TABLE_CLEANER_MAX_EXPANDED_MB", 32) * _MB
+# 导出结果的总字节预算（防一次导出吃光内存/返回巨型 blob）
+MAX_EXPORT_BYTES = _env_int("TABLE_CLEANER_MAX_EXPORT_MB", 50) * _MB
 
 # Excel 格式本身的硬上限（不是本工具的策略，算导出时用）
 EXCEL_MAX_ROWS = 1_048_576
@@ -75,6 +79,30 @@ def current_max_cell_chars() -> int:
     pkg = __import__(__package__ or "cleaning")
     value = getattr(pkg, "MAX_CELL_CHARS", MAX_CELL_CHARS)
     return value if isinstance(value, int) and value >= 1 else MAX_CELL_CHARS
+
+
+def current_max_expanded_bytes() -> int:
+    """当前生效的引用展开字节预算（优先取 ``cleaning.MAX_EXPANDED_BYTES``）。"""
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, "MAX_EXPANDED_BYTES", MAX_EXPANDED_BYTES)
+    return value if isinstance(value, int) and value >= 1 else MAX_EXPANDED_BYTES
+
+
+def current_max_export_bytes() -> int:
+    """当前生效的导出总字节预算（优先取 ``cleaning.MAX_EXPORT_BYTES``）。"""
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, "MAX_EXPORT_BYTES", MAX_EXPORT_BYTES)
+    return value if isinstance(value, int) and value >= 1 else MAX_EXPORT_BYTES
+
+
+def header_too_large(length: int, limit: int | None = None) -> TableError:
+    """表头/列名超长错误（明确报错，不静默截断）。"""
+    max_chars = limit if limit is not None else current_max_cell_chars()
+    return TableError(
+        f"表头或列名太长（{length:,} 个字符，超过上限 {max_chars:,} 个字符）；请缩短列名后重试，导出不会静默截断。",
+        code="header_too_large",
+        params={"length": length, "limit": max_chars},
+    )
 
 
 # HTTP API 雏形的进程内限制：任务只留在内存，不落盘、不排队。

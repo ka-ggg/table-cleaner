@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from typing import Callable
+from typing import Any, Callable
 
 import pandas as pd
 
@@ -55,6 +55,8 @@ ProgressCallback = Callable[[int, int], None]  # (已处理行数, 总行数)
 class CleanReport(tuple):
     """行清洗结果：保持旧 4 元组解包兼容，结构化说明在 ``notice_items`` 属性。"""
 
+    _fields = ("df", "steps", "removed", "notes")
+    __match_args__ = ("df", "steps", "removed", "notes")
     notice_items: tuple[Notice, ...]
 
     def __new__(
@@ -71,6 +73,32 @@ class CleanReport(tuple):
 
     def __getnewargs__(self) -> tuple[object, ...]:
         return (self[0], self[1], self[2], self[3])
+
+    def _asdict(self) -> dict[str, object]:
+        return {"df": self[0], "steps": self[1], "removed": self[2], "notes": self[3]}
+
+    def _replace(self, **kwargs: object) -> "CleanReport":
+        values: dict[str, object] = {
+            "df": self[0],
+            "steps": self[1],
+            "removed": self[2],
+            "notes": self[3],
+        }
+        for key in kwargs:
+            if key not in values:
+                raise ValueError(f"Got unexpected field names: {key!r}")
+        values.update(kwargs)
+        return CleanReport(
+            values["df"],
+            values["steps"],  # type: ignore[arg-type]
+            values["removed"],
+            values["notes"],  # type: ignore[arg-type]
+            notice_items=getattr(self, "notice_items", ()),
+        )
+
+    @classmethod
+    def _make(cls, iterable: Any) -> "CleanReport":
+        return cls(*iterable)
 
     @property
     def df(self) -> pd.DataFrame:
