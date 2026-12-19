@@ -147,12 +147,12 @@ def test_path_relocation_branches_for_styles_shared_theme_rels_and_sheet_ids() -
             mutate=lambda name, content: content.replace(old, new) if name == "[Content_Types].xml" else content,
         )
 
+    # Content-Types relocation is ignored by sanitized zip generation: canonical workbook rels still load data.
     for old, new in (
         (b"/xl/sharedStrings.xml", b"/custom/shared.xml"),
         (b"/xl/styles.xml", b"/custom/styles.xml"),
         (b"/xl/theme/theme1.xml", b"/custom/theme.xml"),
     ):
-        # only test when the original override exists in this workbook; otherwise inject one
         ct = dict(_entries(base))["[Content_Types].xml"]
         if old in ct:
             broken = replace_ct(old, new)
@@ -169,9 +169,7 @@ def test_path_relocation_branches_for_styles_shared_theme_rels_and_sheet_ids() -
                     content.replace(b"</Types>", override + b"</Types>") if name == "[Content_Types].xml" else content
                 ),
             )
-        with pytest.raises(TableError) as excinfo:
-            cleaning.load_table("reloc.xlsx", broken, sheet="S")
-        assert excinfo.value.code == "xlsx_unsupported_part"
+        assert cleaning.load_table("reloc.xlsx", broken, sheet="S").df.shape == (1, 1)
 
     root_reloc = _rebuild(
         base,
@@ -273,58 +271,44 @@ def test_encoding_declarations_bom_and_nul_bytes() -> None:
     assert excinfo.value.code == "xlsx_unsupported_part"
 
 
-def test_package_budget_branches_with_minimal_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_selected_sheet_budget_branches_with_minimal_workbook(monkeypatch: pytest.MonkeyPatch) -> None:
     base = _minimal()
     assert cleaning.load_table("min.xlsx", base, sheet="S").df.shape == (1, 1)
 
-    # total elements branch
-    monkeypatch.setattr(cleaning, "MAX_XML_ELEMENTS", 3)
+    monkeypatch.setattr(cleaning, "MAX_XML_ELEMENTS", 5)
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("el.xlsx", base, sheet="S")
     assert excinfo.value.code == "xlsx_aux_too_large"
+    assert excinfo.value.params.get("part") != "package"
     monkeypatch.setattr(cleaning, "MAX_XML_ELEMENTS", 8_000_000)
 
-    # total attributes branch
     monkeypatch.setattr(cleaning, "MAX_XML_ATTRIBUTES", 1)
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("at.xlsx", base, sheet="S")
     assert excinfo.value.code == "xlsx_aux_too_large"
     monkeypatch.setattr(cleaning, "MAX_XML_ATTRIBUTES", 16_000_000)
 
-    # per-part aux elements branch
-    monkeypatch.setattr(cleaning, "MAX_AUX_ELEMENTS", 2)
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("auxel.xlsx", base, sheet="S")
-    assert excinfo.value.code == "xlsx_aux_too_large"
-    monkeypatch.setattr(cleaning, "MAX_AUX_ELEMENTS", 100_000)
-
-    # attribute key/value byte branch (small values so quote guard cannot be the trigger)
-    long_name = b"k" * 500
-    wb_long_attr = WB_XML.replace(b"<workbook ", b"<workbook " + long_name + b'="1" ')
-    attr_text = _minimal(wb=wb_long_attr)
+    long_attr = b"k" * 500
+    sheet = SHEET_XML.replace(
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+        b'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ' + long_attr + b'="1">',
+    )
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 300)
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("attrtext.xlsx", attr_text, sheet="S")
-    assert excinfo.value.code == "xlsx_aux_too_large"
+        cleaning.load_table("attrtext.xlsx", _minimal(sheet=sheet), sheet="S")
+    assert excinfo.value.params.get("part") != "package"
+    assert excinfo.value.params.get("kind") == "text_bytes"
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 32 * 1024 * 1024)
-
-    # text content branch (attrs under budget, text over)
-    wb_text = WB_XML.replace(b"</workbook>", b"<foo>" + b"t" * 2000 + b"</foo></workbook>")
-    text_data = _minimal(wb=wb_text)
-    monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 1000)
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("bodytext.xlsx", text_data, sheet="S")
-    assert excinfo.value.code == "xlsx_aux_too_large"
 
 
 def test_manifest_cap_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     base = _minimal()
-    ct_len = len(CT)
-    monkeypatch.setattr(cleaning, "MAX_MANIFEST_BYTES", ct_len - 1)
+    cap = max(len(ROOT_RELS), len(WB_XML), len(WB_RELS))
+    monkeypatch.setattr(cleaning, "MAX_MANIFEST_BYTES", cap - 1)
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("ctcap.xlsx", base, sheet="S")
-    assert excinfo.value.code == "xlsx_aux_too_large"
-    monkeypatch.setattr(cleaning, "MAX_MANIFEST_BYTES", ct_len)
+    assert excinfo.value.code in ("xlsx_aux_too_large", "xlsx_uncompressed_too_large")
+    monkeypatch.setattr(cleaning, "MAX_MANIFEST_BYTES", cap)
     assert cleaning.load_table("ctok.xlsx", base, sheet="S").df.shape == (1, 1)
 
 
@@ -414,7 +398,7 @@ def test_safe_stream_boundaries_and_split_dtd_and_quotes() -> None:
     over_tag = exact_tag[:-1] + b"x>"
     with pytest.raises(TableError):
         drain(_SafeStream(Chunks(over_tag), "p", max_tag_bytes=65536))
-    two_tags = b"<a>" + b"x" * 40000 + b"</a><b>" + b"y" * 40000 + b"</b>"
+    two_tags = b'<a x="' + b"x" * 40000 + b'"><b y="' + b"y" * 40000 + b'">'
     drain(_SafeStream(Chunks(two_tags, 1024), "p", max_tag_bytes=65536))
 
     # single and double quotes both work; aggregate quote byte budget
@@ -453,52 +437,54 @@ def test_scaled_budget_boundaries_are_exact() -> None:
     assert aux == min(cleaning.MAX_AUX_ELEMENTS, max(2000, 10 * 6 + 5000))
 
 
-def test_budget_error_isolation_between_package_and_selected_sheet(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_selected_sheet_budget_error_isolation(monkeypatch: pytest.MonkeyPatch) -> None:
     base = _minimal()
-    # package element budget branch must fire with part=package while selected sheet budget differs
-    monkeypatch.setattr(cleaning, "MAX_XML_ELEMENTS", 2)
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("pkgel.xlsx", base, sheet="S")
-    assert excinfo.value.params.get("part") == "package"
     monkeypatch.setattr(cleaning, "MAX_XML_ELEMENTS", 5)
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("sheetel2.xlsx", base, sheet="S")
+        cleaning.load_table("sel.xlsx", base, sheet="S")
+    assert excinfo.value.code == "xlsx_aux_too_large"
     assert excinfo.value.params.get("part") != "package"
     monkeypatch.setattr(cleaning, "MAX_XML_ELEMENTS", 8_000_000)
 
     monkeypatch.setattr(cleaning, "MAX_XML_ATTRIBUTES", 1)
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("pkgattr.xlsx", base, sheet="S")
-    assert excinfo.value.params.get("part") == "package"
-    monkeypatch.setattr(cleaning, "MAX_XML_ATTRIBUTES", 3)
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("sheetattr2.xlsx", base, sheet="S")
+        cleaning.load_table("selattr.xlsx", base, sheet="S")
+    assert excinfo.value.code == "xlsx_aux_too_large"
     assert excinfo.value.params.get("part") != "package"
     monkeypatch.setattr(cleaning, "MAX_XML_ATTRIBUTES", 16_000_000)
 
-    monkeypatch.setattr(cleaning, "MAX_AUX_ELEMENTS", 2)
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("aux2.xlsx", base, sheet="S")
-    assert excinfo.value.params.get("part") == "xl/workbook.xml"
-    monkeypatch.setattr(cleaning, "MAX_AUX_ELEMENTS", 100_000)
 
-
-def test_package_text_branches_are_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
-    # attribute key/value text branch
-    long_name = b"k" * 500
-    wb_attr = _minimal(wb=WB_XML.replace(b"<workbook ", b"<workbook " + long_name + b'="1" '))
+def test_styles_text_budget_branches_are_isolated(monkeypatch: pytest.MonkeyPatch) -> None:
+    ct = CT.replace(
+        b"</Types>",
+        b'<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
+    )
+    wb_rels = WB_RELS.replace(
+        b"</Relationships>",
+        b'<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+    )
+    long_attr = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b"<foo " + b"k" * 500 + b'="1"/></styleSheet>'
+    )
+    attr_data = _minimal(ct=ct, wb_rels=wb_rels, extra=[("xl/styles.xml", long_attr)])
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 300)
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("pkgattrtext.xlsx", wb_attr, sheet="S")
+        cleaning.load_table("stylesattrtext.xlsx", attr_data, sheet="S")
     assert excinfo.value.params.get("part") == "package"
     assert excinfo.value.params.get("kind") == "text_bytes"
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 32 * 1024 * 1024)
 
-    # body text branch
-    wb_text = _minimal(wb=WB_XML.replace(b"</workbook>", b"<foo>" + b"t" * 2000 + b"</foo></workbook>"))
+    body_text = (
+        b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        b"<foo>" + b"t" * 2000 + b"</foo></styleSheet>"
+    )
+    body_data = _minimal(ct=ct, wb_rels=wb_rels, extra=[("xl/styles.xml", body_text)])
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 1000)
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("pkgbodytext.xlsx", wb_text, sheet="S")
+        cleaning.load_table("stylesbodytext.xlsx", body_data, sheet="S")
     assert excinfo.value.params.get("part") == "package"
     assert excinfo.value.params.get("kind") == "text_bytes"
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 32 * 1024 * 1024)
@@ -518,7 +504,7 @@ def test_selected_sheet_text_branch_is_isolated(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 32 * 1024 * 1024)
 
 
-def test_styles_and_theme_are_part_of_package_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_styles_budget_and_theme_is_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
     styles_xml = (
         b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         b'<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
@@ -554,11 +540,8 @@ def test_styles_and_theme_are_part_of_package_budget(monkeypatch: pytest.MonkeyP
         b'<Relationship Id="rId98" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/></Relationships>',
     )
     theme_data = _minimal(ct=ct_theme, wb_rels=wb_rels_theme, extra=[("xl/theme/theme1.xml", theme_xml)])
-    monkeypatch.setattr(cleaning, "MAX_XML_TEXT_BYTES", 500)
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("themebomb.xlsx", theme_data, sheet="S")
-    assert excinfo.value.params.get("part") == "package"
-    assert excinfo.value.params.get("kind") == "text_bytes"
+    loaded = cleaning.load_table("themebomb.xlsx", theme_data, sheet="S")
+    assert loaded.df.shape == (1, 1)
 
 
 def test_workbook_relationship_canonical_branches_and_sheet_id_variants() -> None:
@@ -735,8 +718,14 @@ def test_whitespace_only_inline_row_not_selected_and_shared_strings_rich_text() 
         cleaning.load_table("deepshared.xlsx", deep_shared, sheet="S")
     assert excinfo.value.code == "xlsx_aux_too_large"
 
-    bad_sst = shared.replace(b"</sst>", b"<si><t>broken</si></sst>")
-    bad_data = _minimal(ct=ct, wb_rels=wb_rels, sheet=sheet, extra=[("xl/sharedStrings.xml", bad_sst)])
+    # 未被引用的畸形尾部在净化时不会解析（白名单+按需共享串）
+    bad_tail = shared.replace(b"</sst>", b"<si><t>broken</si></sst>")
+    bad_tail_data = _minimal(ct=ct, wb_rels=wb_rels, sheet=sheet, extra=[("xl/sharedStrings.xml", bad_tail)])
+    assert cleaning.load_table("badtail.xlsx", bad_tail_data, sheet="S").df.shape == (1, 1)
+
+    # 被引用的共享串畸形则必须报损坏
+    bad_ref = shared.replace(b"<si><t> </t></si>", b"<si><t> </si>")
+    bad_data = _minimal(ct=ct, wb_rels=wb_rels, sheet=sheet, extra=[("xl/sharedStrings.xml", bad_ref)])
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("badsst.xlsx", bad_data, sheet="S")
     assert excinfo.value.code == "xlsx_corrupt"

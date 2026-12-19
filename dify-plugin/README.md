@@ -45,10 +45,11 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 File size <= 10 MB (declared upload size is rejected before download when available); rows
 <= 10,000; row-number span <= 10,001; columns <= 200; cell elements <= 20,000; single
 cell <= 32,767 characters (headers and renamed columns included); computed results <= 100
-digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; XLSX non-worksheet XML parts (workbook/styles/theme/docProps/chartsheets/drawings/charts/comments/etc.)
-share aggregate budgets <= 75,000 elements / 110,000 attributes / 20 MB text (scaled with limits;
-per-part <= 100,000 elements); manifest/relationship parts <= 100,000 elements and <= 8 MB each;
-sharedStrings <= 160,000 elements at plugin limits (500,000 global cap); worksheets <= 256;
+digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; Only whitelisted parsed parts are budgeted: the selected worksheet and styles are each bounded by budgets
+<= 75,000 elements / 110,000 attributes / 20 MB text (scaled with limits); manifest/workbook rels
+<= 100,000 elements and <= 8 MB each; referenced sharedStrings <= 160,000 elements at plugin
+limits (500,000 global cap); unread parts (docProps/chartsheets/drawings/comments/pivots/themes/
+unused sharedStrings/VBA/ActiveX/embedded OLE) are stripped before parsing; worksheets <= 256;
 XLSX uncompressed size <= 16 MB; `header_row` 1..10,000; total rule lines across rule parameters
 <= 500; parameter text <= 64 KB; report output <= 512 KB; processing timeout 30 seconds total
 (preflight, read, clean and export share one deadline). Column refs use Excel's 1-3 letters
@@ -84,4 +85,4 @@ Source code and issues: <https://github.com/ka-ggg/table-cleaner> (plugin source
 truth in the root `cleaning/` package; run `python scripts/sync_dify_plugin_core.py` before
 packaging to copy its runtime files into the plugin. This plugin is free to use.
 
-VBA macros, ActiveX controls and embedded OLE objects are rejected with `xlsx_active_content`; non-data parts (comments, pivots, external hyperlinks, threaded comments, slicer caches, richData, customXml) are allowed when within the aggregate budgets.
+VBA macros, ActiveX controls and embedded OLE objects are stripped before parsing and reported as `xlsx_active_content_stripped`; non-data parts (comments, pivots, external hyperlinks, threaded comments, slicer caches, richData, customXml) and unselected worksheets are not parsed.

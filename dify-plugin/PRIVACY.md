@@ -26,16 +26,20 @@ to any third party.
   upload size is checked before download), tables up to 10,000 rows (row-number span <= 10,001),
   200 columns, 20,000 cell elements/cells, single-cell text and headers up to 32,767
   characters (computed results up to 100 digits), shared-string expansion up to 32 MB, export
-  payload up to 50 MB, non-worksheet XML parts sharing aggregate budgets <= 75,000 elements /
-  110,000 attributes / 20 MB text (scaled with limits; manifest/relationship parts <= 100,000
-  elements and <= 8 MB each; sharedStrings <= 160,000 elements at plugin limits, 500,000
-  global cap), at most 256 worksheets, XLSX uncompressed size up to 16 MB, `header_row`
+  payload up to 50 MB, selected worksheet and styles each bounded by budgets <= 75,000 elements /
+  110,000 attributes / 20 MB text (scaled with limits), manifest/workbook rels <= 100,000
+  elements and <= 8 MB each, referenced sharedStrings <= 160,000 elements at plugin limits
+  (500,000 global cap), at most 256 worksheets, XLSX uncompressed size up to 16 MB, `header_row`
   1..10,000, up to 500 rule lines, parameter input up to 64 KB, report output up to 512 KB,
-  and a 30-second total processing timeout. VBA macros, ActiveX controls and embedded OLE
-  objects are rejected (`xlsx_active_content`) before reading sheet data; other non-data parts
-  (comments, pivots, external hyperlinks, threaded comments, slicer caches, richData,
-  customXml) are allowed when within the aggregate budgets. Unselected worksheets only receive
-  package-level checks. Exceeding a limit returns an English error and no partial output file;
+  and a 30-second total processing timeout. Before parsing, the plugin rebuilds an in-memory
+  sanitized zip with only whitelisted parts (workbook, workbook rels, selected worksheet,
+  styles, referenced shared strings converted to inline strings; mergeCells preserved).
+  VBA macros, ActiveX controls and embedded OLE parts are stripped before parsing and reported
+  as `xlsx_active_content_stripped` (never executed); other non-data parts (docProps,
+  chartsheets, drawings, charts, comments, pivots, external hyperlinks, threaded comments,
+  slicer caches, richData, customXml, unused sharedStrings, themes) and unselected worksheets
+  are not parsed. Only the selected worksheet, styles, manifest/workbook rels and referenced
+  shared strings are budgeted. Exceeding a limit returns an English error and no partial output file;
   data is not silently truncated. Preflight is scoped to the selected sheet. Removed-row samples
   follow column lineage (deleted columns never leak, even if a computed/renamed column reuses the
   name) and warnings do not include original cell values in conversion failures.

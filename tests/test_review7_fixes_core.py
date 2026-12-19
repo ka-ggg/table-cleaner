@@ -89,7 +89,7 @@ def _bomb(elements: int = 80_000) -> bytes:
     return b"<root>" + b"<a/>" * elements + b"</root>"
 
 
-def test_named_xml_parts_are_scanned_by_package_budget() -> None:
+def test_named_unread_parts_are_stripped_and_do_not_block_read() -> None:
     for part in (
         "docProps/core.xml",
         "docProps/custom.xml",
@@ -98,20 +98,17 @@ def test_named_xml_parts_are_scanned_by_package_budget() -> None:
         "xl/charts/chart1.xml",
     ):
         data = _minimal(extra=[(part, _bomb())])
-        with pytest.raises(TableError) as excinfo:
-            cleaning.load_table("named.xlsx", data, limits=PLUGIN_LIMITS, sheet="S")
-        assert excinfo.value.code == "xlsx_aux_too_large"
-        assert excinfo.value.params.get("part") == "package"
+        loaded = cleaning.load_table("named.xlsx", data, limits=PLUGIN_LIMITS, sheet="S")
+        assert loaded.df.shape == (1, 1)
 
 
-def test_manifest_and_shared_strings_have_element_budgets() -> None:
+def test_inflated_manifest_and_unreferenced_shared_strings_are_ignored() -> None:
     overrides = b"".join(
         b'<Override PartName="/x' + str(i).encode() + b'" ContentType="application/xml"/>' for i in range(100_005)
     )
     big_ct = CT.replace(b"</Types>", overrides + b"</Types>")
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("bigct.xlsx", _minimal(ct=big_ct), limits=PLUGIN_LIMITS, sheet="S")
-    assert excinfo.value.code == "xlsx_aux_too_large"
+    loaded = cleaning.load_table("bigct.xlsx", _minimal(ct=big_ct), limits=PLUGIN_LIMITS, sheet="S")
+    assert loaded.df.shape == (1, 1)
 
     shared = (
         b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -119,21 +116,12 @@ def test_manifest_and_shared_strings_have_element_budgets() -> None:
         + b"<si><t>x</t></si>" * 200_000
         + b"</sst>"
     )
-    ct = CT.replace(
-        b"</Types>",
-        b'<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>',
-    )
-    wb_rels = WB_RELS.replace(
-        b"</Relationships>",
-        b'<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
-    )
-    shared_data = _minimal(ct=ct, wb_rels=wb_rels, extra=[("xl/sharedStrings.xml", shared)])
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("bigsst.xlsx", shared_data, limits=PLUGIN_LIMITS, sheet="S")
-    assert excinfo.value.code == "xlsx_aux_too_large"
+    shared_data = _minimal(extra=[("xl/sharedStrings.xml", shared)])
+    loaded_sst = cleaning.load_table("bigsst.xlsx", shared_data, limits=PLUGIN_LIMITS, sheet="S")
+    assert loaded_sst.df.shape == (1, 1)
 
 
-def test_active_content_is_rejected_with_documented_error_code() -> None:
+def test_active_content_is_stripped_with_warning() -> None:
     base = _minimal()
     for name in (
         "xl/vbaProject.bin",
@@ -142,17 +130,16 @@ def test_active_content_is_rejected_with_documented_error_code() -> None:
         "xl/ctrlProps/ctrlProp1.xml",
     ):
         data = _pack(_entries(base) + [(name, b"x")])
-        with pytest.raises(TableError) as excinfo:
-            cleaning.load_table("active.xlsx", data)
-        assert excinfo.value.code == "xlsx_active_content"
+        loaded = cleaning.load_table("active.xlsx", data, sheet="S")
+        assert loaded.df.shape == (1, 1)
+        assert any(item.code == "xlsx_active_content_stripped" for item in loaded.notice_items)
 
     macro_ct = CT.replace(
         b"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
         b"application/vnd.ms-excel.sheet.macroEnabled.main+xml",
     )
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("macro.xlsx", _minimal(ct=macro_ct))
-    assert excinfo.value.code == "xlsx_active_content"
+    loaded_macro = cleaning.load_table("macro.xlsx", _minimal(ct=macro_ct), sheet="S")
+    assert loaded_macro.df.shape == (1, 1)
 
 
 def test_unselected_worksheet_content_is_only_package_level() -> None:

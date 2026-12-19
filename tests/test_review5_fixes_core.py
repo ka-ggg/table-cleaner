@@ -69,9 +69,10 @@ def test_manifest_stream_guards_entities_duplicates_and_size() -> None:
         end = xml.find(b"/>", start) + 2
         return xml.replace(b"</Types>", xml[start:end] + b"</Types>")
 
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("dupct.xlsx", _mutate(base, "[Content_Types].xml", duplicate_override))
-    assert excinfo.value.code == "xlsx_unsupported_part"
+    # Content-Types 不进入净化 zip，重复 Override 不再被解析/拒绝
+    assert cleaning.load_table(
+        "dupct.xlsx", _mutate(base, "[Content_Types].xml", duplicate_override), sheet="S"
+    ).df.shape == (1, 1)
 
     def duplicate_rel(xml: bytes) -> bytes:
         start = xml.find(b"<Relationship")

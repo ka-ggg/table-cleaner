@@ -209,6 +209,9 @@ def test_export_format_and_limit_reason_and_error_map(monkeypatch: pytest.Monkey
     ):
         text = error_message(cleaning.TableError("中文", code=code, params=params))
         assert text and all(ord(ch) < 128 for ch in text)
+    notice = cleaning.Notice("xlsx_active_content_stripped", "中文", {"parts": ["xl/vbaProject.bin"]})
+    warnings = _adapter.render_warnings((notice,))
+    assert warnings and "stripped" in warnings[0].lower() and all(ord(ch) < 128 for ch in warnings[0])
     fallback = error_message(cleaning.TableError("中文", code="unmapped_code", params={}))
     assert "unmapped_code" in fallback and all(ord(ch) < 128 for ch in fallback)
     for code in _adapter._ERROR_MESSAGES:

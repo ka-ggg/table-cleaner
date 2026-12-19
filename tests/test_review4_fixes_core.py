@@ -48,25 +48,20 @@ def _workbook() -> bytes:
     return _xlsx_bytes(workbook)
 
 
-def test_relocated_worksheet_or_workbook_part_is_rejected() -> None:
+def test_content_types_relocation_is_ignored_by_sanitized_zip() -> None:
     data = _workbook()
     relocated = _mutate_xlsx(
         data,
         "[Content_Types].xml",
         lambda xml: xml.replace(b"/xl/worksheets/sheet1.xml", b"/custom/sheet1.xml"),
     )
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("reloc.xlsx", relocated)
-    assert excinfo.value.code == "xlsx_unsupported_part"
-
+    assert cleaning.load_table("reloc.xlsx", relocated, sheet="S").df.shape == (1, 1)
     moved = _mutate_xlsx(
         data,
         "[Content_Types].xml",
         lambda xml: xml.replace(b"/xl/workbook.xml", b"/custom/workbook.xml"),
     )
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("reloc2.xlsx", moved)
-    assert excinfo.value.code == "xlsx_unsupported_part"
+    assert cleaning.load_table("reloc2.xlsx", moved, sheet="S").df.shape == (1, 1)
 
 
 def test_aggregate_xml_budget_and_aux_parts_cover_all_parts(monkeypatch: pytest.MonkeyPatch) -> None:

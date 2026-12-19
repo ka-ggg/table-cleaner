@@ -15,10 +15,10 @@ from .limits import Limits, check_shape_limits, current_limits, current_max_cell
 from .notices import Notice
 from .xlsx_scan import (
     _cell_too_large,
-    _pick_xlsx_sheet_structured,
     check_xlsx_uncompressed_size,
     count_data_merges,
-    scan_part,
+    prepare_xlsx_read,
+    sanitize_xlsx_part,
 )
 
 ALLOWED_EXTS = (".csv", ".xlsx")
@@ -319,51 +319,61 @@ def _read_xlsx(
     try:
         check_xlsx_uncompressed_size(data, limits)
         deadline.check("预检 XLSX")
-        labels, parts, index, skipped = _pick_xlsx_sheet_structured(
+        prepared = prepare_xlsx_read(
             data, sheet, limits, header_rows=header_row, allow_empty=allow_empty, deadline=deadline
         )
+        labels, parts, index, skipped = prepared.labels, prepared.parts, prepared.index, prepared.skipped
         if not labels:
             raise TableError(
                 "XLSX 无法打开：文件里没有可读取的工作表，请用 Excel 另存为 .xlsx 后重试。",
                 code="xlsx_no_sheets",
             )
-        book = pd.ExcelFile(BytesIO(data), engine="openpyxl")
+        sanitized = prepared.data
+        book = pd.ExcelFile(BytesIO(sanitized), engine="openpyxl")
         merged = 0
-        with zipfile.ZipFile(BytesIO(data)) as archive:
-            while True:
-                chosen = labels[index]  # 按名字定位：序号不可靠（工作簿里可能有 chart sheet）
-                if chosen not in book.sheet_names:  # 包结构异常时 pandas 看不到这张表
-                    raise TableError(
-                        f"XLSX 无法打开：找不到要读取的工作表「{chosen}」，请用 Excel 另存后重试。",
-                        code="xlsx_sheet_unavailable",
-                        params={"sheet": chosen},
-                    )
-                deadline.check(f"读取工作表「{chosen}」")
-                # keep_default_na=False：单元格里写的 "NA" 是文字，不能当成空值；
-                # dtype=object：先原样收下，否则像 "00123" 这种文本单元格会被推断成数字、前导零丢掉。
-                try:
-                    df = book.parse(
-                        chosen,
-                        keep_default_na=False,
-                        header=header_row - 1,
-                        dtype=object,
-                    )
-                except pd.errors.EmptyDataError:
-                    raise _xlsx_header_too_large(chosen, header_row) from None
-                df = _restore_value_types(df)
-                if sheet is not None or (df.shape[1] > 0 and (df.shape[0] > 0 or allow_empty)):
-                    break  # 显式指定的表就是它，空表也交给 _require_data 报错
-                # 只设格式的空白封面页也有行标签，预检会选中它；解析后才发现是空的就往后跳，
-                # 下一张要先扫+限额，保证「只对真正要解析的表花资源」。
-                index += 1
-                if index >= len(labels):
-                    raise TableError(
-                        "工作簿里没有数据行（所有工作表都为空，或只有表头）。",
-                        code="xlsx_all_sheets_empty",
-                        params={"header_row": header_row},
-                    )
-                scan_part(archive, parts[index], labels[index], len(labels), limits, header_row, deadline)
-            merged = count_data_merges(archive, parts[index], header_row)
+        while True:
+            chosen = labels[index]  # 净化 zip 只含这一张工作表；名字按原工作簿表名
+            if chosen not in book.sheet_names:  # 包结构异常时 pandas 看不到这张表
+                raise TableError(
+                    f"XLSX 无法打开：找不到要读取的工作表「{chosen}」，请用 Excel 另存后重试。",
+                    code="xlsx_sheet_unavailable",
+                    params={"sheet": chosen},
+                )
+            deadline.check(f"读取工作表「{chosen}」")
+            # keep_default_na=False：单元格里写的 "NA" 是文字，不能当成空值；
+            # dtype=object：先原样收下，否则像 "00123" 这种文本单元格会被推断成数字、前导零丢掉。
+            try:
+                df = book.parse(
+                    chosen,
+                    keep_default_na=False,
+                    header=header_row - 1,
+                    dtype=object,
+                )
+            except pd.errors.EmptyDataError:
+                raise _xlsx_header_too_large(chosen, header_row) from None
+            df = _restore_value_types(df)
+            if sheet is not None or (df.shape[1] > 0 and (df.shape[0] > 0 or allow_empty)):
+                break  # 显式指定的表就是它，空表也交给 _require_data 报错
+            # 空表回退：为下一张表重新生成净化 zip（仍只读取白名单部件）
+            index += 1
+            if index >= len(labels):
+                raise TableError(
+                    "工作簿里没有数据行（所有工作表都为空，或只有表头）。",
+                    code="xlsx_all_sheets_empty",
+                    params={"header_row": header_row},
+                )
+            sanitized = sanitize_xlsx_part(data, parts[index], labels[index], limits, deadline)
+            book = pd.ExcelFile(BytesIO(sanitized), engine="openpyxl")
+        with zipfile.ZipFile(BytesIO(sanitized)) as sanitized_archive:
+            merged = count_data_merges(sanitized_archive, "xl/worksheets/sheet1.xml", header_row)
+        if prepared.stripped_active:
+            notices.append(
+                Notice(
+                    "xlsx_active_content_stripped",
+                    "文件里的 VBA 宏、ActiveX 或嵌入 OLE 部件已在读取前剥离，不会被执行。",
+                    {"parts": list(prepared.stripped_active)},
+                )
+            )
         df = _require_data(df, f"工作表「{chosen}」", limits, allow_empty=allow_empty)  # 上限检查
         df = _blank_to_na(df)
         _check_cell_lengths(df)

@@ -25,11 +25,11 @@ LLM 生成的代码。
 
 文件 ≤ 10 MB（有声明大小时下载前预检）；行 ≤ 10,000（行号跨度 ≤ 10,001）；列 ≤ 200；
 单元格元素 ≤ 20,000；单格/表头/新列名 ≤ 32,767 字符（超限报错不截断）；计算列结果 ≤ 100 位；
-共享字符串展开 ≤ 32 MB；导出总量 ≤ 50 MB；XLSX 非工作表 XML 部件（workbook/styles/theme/docProps/chartsheets/drawings/charts/批注等）共享聚合预算
-≤ 75,000 元素 / 110,000 属性 / 20 MB 文本（随 Limits 缩放；单项 ≤ 100,000 元素）；清单/关系部件
-≤ 100,000 元素且各 ≤ 8 MB；sharedStrings 插件限额下 ≤ 160,000 元素（全局上限 500,000）；工作表 ≤ 256 个；
-XLSX 解压后 ≤ 16 MB；参数总量 ≤ 64 KB；报告输出 ≤ 512 KB；`header_row` 1..10,000；规则总条数 ≤ 500；
-VBA 宏、ActiveX 控件与嵌入式 OLE 对象会被拒绝（`xlsx_active_content`）；其他非数据部件在聚合预算内放行；未选工作表只做包级检查。
+共享字符串展开 ≤ 32 MB；导出总量 ≤ 50 MB；只对白名单解析部件计预算：选中工作表与 styles 各自受 ≤ 75,000 元素 / 110,000 属性 / 20 MB 文本（随 Limits 缩放）；
+清单/workbook rels ≤ 100,000 元素且各 ≤ 8 MB；被引用 sharedStrings 插件限额下 ≤ 160,000 元素（全局上限 500,000）；
+未读部件（docProps/chartsheets/drawings/批注/透视表/theme/未引用共享串/VBA/ActiveX/嵌入 OLE）在解析前剥离；
+工作表 ≤ 256 个；XLSX 解压后 ≤ 16 MB；参数总量 ≤ 64 KB；报告输出 ≤ 512 KB；`header_row` 1..10,000；规则总条数 ≤ 500；
+解析前会重建内存净化 zip，只含白名单部件（workbook、workbook rels、选中工作表、styles、被引用共享串转 inline 字符串；保留 mergeCells）。VBA 宏、ActiveX 控件与嵌入式 OLE 部件在读取前剥离并提示 `xlsx_active_content_stripped`（不会执行）；其他非数据部件（docProps、chartsheets、drawings、charts、批注、透视表、外部超链接、threadedComments、slicerCache、richData、customXml、未引用共享串、theme）与未选工作表不解析。
 总处理超时 30 秒（预检、读取、清洗、导出共用同一超时）；进程内存声明 256 MB。每次只读取
 一张工作表，预检只针对选中表（自动选表优先有数据行的工作表，找不到才回退只有表头的表）。
 输入仅支持 `.csv` 与 `.xlsx`。支持 GBK/GB18030 CSV 输入，输出为 UTF-8 BOM CSV 或 XLSX。

@@ -10,9 +10,8 @@ import posixpath
 import re
 import xml.etree.ElementTree as ET
 import zipfile
-from array import array
 from io import BytesIO
-from typing import NamedTuple
+from typing import Any, Generator, NamedTuple, cast
 
 from .errors import Deadline, TableError
 from .limits import (
@@ -361,279 +360,6 @@ def _iter_xml(
     return events
 
 
-def _preflight_package(
-    archive: zipfile.ZipFile, limits: Limits | None = None, deadline: Deadline | None = None
-) -> None:
-    """对齐 openpyxl 读取集：ZIP/编码/DTD/深度/字节守卫 + 只预算实际读取的部件。"""
-    lim = limits or current_limits()
-    infos = archive.infolist()
-    limit_zip = current_max_zip_entries()
-    if len(infos) > limit_zip:
-        raise _aux_too_large("zip", "entries", len(infos), limit_zip)
-    names: list[str] = []
-    seen_names: set[str] = set()
-    for info in infos:
-        name = info.filename
-        if name in seen_names:
-            raise _unsupported_part(name, "duplicate zip entry")
-        if name.startswith("/") or "\\" in name or ".." in name.split("/"):
-            raise _unsupported_part(name, "unsafe path")
-        low_name = name.casefold()
-        if (
-            "vbaproject" in low_name
-            or low_name.startswith("xl/activex/")
-            or low_name.startswith("xl/embeddings/")
-            or low_name.startswith("xl/ctrlprops/")
-        ):
-            raise TableError(
-                f"这份 XLSX 含 VBA 宏或 ActiveX/嵌入式控件（{name}），出于安全考虑不读取；"
-                "请删除宏/控件后用 Excel 另存为普通工作簿后再上传。",
-                code="xlsx_active_content",
-                params={"part": name},
-            )
-        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-            raise _unsupported_part(name, "compression must be STORED or DEFLATE")
-        if info.flag_bits & 0x1:
-            raise _unsupported_part(name, "encrypted zip entry")
-        seen_names.add(name)
-        names.append(name)
-
-    # 实际解压字节总量（不信任声明 file_size）
-    actual_total = 0
-    limit_bytes = lim.max_xlsx_uncompressed_bytes
-    for info in infos:
-        try:
-            with archive.open(info, "r") as stream:
-                while True:
-                    chunk = stream.read(65536)
-                    if not chunk:
-                        break
-                    actual_total += len(chunk)
-                    if actual_total > limit_bytes:
-                        raise _aux_too_large("zip", "bytes", actual_total, limit_bytes)
-        except TableError:
-            raise
-        except Exception as exc:
-            raise TableError(
-                "XLSX 无法打开：压缩包损坏或使用了不支持的压缩方式。",
-                code="xlsx_corrupt",
-            ) from exc
-
-    ct_name = "[Content_Types].xml"
-    if ct_name not in seen_names:
-        raise TableError("XLSX 无法打开：缺少 [Content_Types].xml，文件可能已损坏。", code="xlsx_corrupt")
-    manifest_cap = min(current_max_manifest_bytes(), lim.max_xlsx_uncompressed_bytes)
-    manifest_elements = current_max_manifest_elements()
-    manifest_budget = _XmlBudget(manifest_elements, manifest_elements * 4, current_max_manifest_bytes() * 4)
-    overrides: dict[str, str] = {}
-
-    def collect_override(elem) -> None:
-        if _local(elem.tag) == "Override":
-            part = (elem.get("PartName") or "").lstrip("/")
-            if part in overrides:
-                raise _unsupported_part(part, "duplicate content type override")
-            overrides[part] = (elem.get("ContentType") or "").lower()
-
-    _iter_xml(archive, ct_name, manifest_cap, deadline, collect_override, budget=manifest_budget)
-    for part, ctype in overrides.items():
-        if "macroenabled" in ctype or "vbaproject" in ctype or "activex" in ctype:
-            raise TableError(
-                f"这份 XLSX 声明了 VBA 宏/ActiveX 内容（{part}），出于安全考虑不读取；"
-                "请删除宏/控件后用 Excel 另存为普通工作簿后再上传。",
-                code="xlsx_active_content",
-                params={"part": part},
-            )
-        if "sheet.main+xml" in ctype:
-            if part != "xl/workbook.xml":
-                raise _unsupported_part(part, "workbook must be xl/workbook.xml")
-        elif ctype.endswith("worksheet+xml"):
-            if not re.fullmatch(r"xl/worksheets/[^/]+\.xml", part) or part not in seen_names:
-                raise _unsupported_part(part, "worksheet must be xl/worksheets/*.xml")
-        elif ctype.endswith("sharedstrings+xml"):
-            if part != "xl/sharedStrings.xml" or part not in seen_names:
-                raise _unsupported_part(part, "sharedStrings must be xl/sharedStrings.xml")
-        elif ctype.endswith("styles+xml"):
-            if part != "xl/styles.xml" or part not in seen_names:
-                raise _unsupported_part(part, "styles must be xl/styles.xml")
-        elif ctype.endswith("theme+xml"):
-            if not re.fullmatch(r"xl/theme/theme\d+\.xml", part) or part not in seen_names:
-                raise _unsupported_part(part, "theme must be xl/theme/themeN.xml")
-    if "xl/workbook.xml" not in seen_names:
-        raise TableError("XLSX 无法打开：找不到工作簿部件 xl/workbook.xml。", code="xlsx_corrupt")
-
-    root_rels_name = "_rels/.rels"
-    wb_rels_name = "xl/_rels/workbook.xml.rels"
-    root_rels: list[tuple[str, str, str, str]] = []
-    workbook_rels: dict[str, tuple[str, str, str]] = {}
-    rels_names = [name for name in names if name.endswith(".rels")]
-    for rels_name in rels_names:
-        if rels_name == root_rels_name:
-            base = ""
-        else:
-            folder, filename = posixpath.split(rels_name)
-            base = posixpath.dirname(folder) if posixpath.basename(folder) == "_rels" else ""
-            if rels_name == wb_rels_name:
-                base = "xl"
-        seen_ids: set[str] = set()
-
-        def collect_rel(elem, rels_name=rels_name, base=base, seen_ids=seen_ids) -> None:
-            if _local(elem.tag) != "Relationship":
-                return
-            rid = elem.get("Id") or ""
-            if not rid or rid in seen_ids:
-                raise _unsupported_part(rels_name, "duplicate or empty relationship Id")
-            seen_ids.add(rid)
-            if rels_name not in (root_rels_name, wb_rels_name):
-                return
-            rtype = elem.get("Type") or ""
-            suffix = rtype.rsplit("/", 1)[-1]
-            target = elem.get("Target") or ""
-            target_mode = elem.get("TargetMode") or ""
-            resolved = _resolve_rel(base, target)
-            if rels_name == root_rels_name:
-                root_rels.append((rid, suffix, resolved, target_mode))
-            else:
-                workbook_rels[rid] = (suffix, resolved, target_mode)
-
-        _iter_xml(archive, rels_name, manifest_cap, deadline, collect_rel, budget=manifest_budget)
-
-    for rid, suffix, resolved, mode in root_rels:
-        if suffix == "officeDocument" and (mode == "External" or resolved != "xl/workbook.xml"):
-            raise _unsupported_part(resolved, "workbook relationship must target xl/workbook.xml")
-    for rid, (suffix, resolved, mode) in workbook_rels.items():
-        if suffix in ("worksheet", "chartsheet"):
-            pattern = r"xl/worksheets/[^/]+\.xml" if suffix == "worksheet" else r"xl/chartsheets/[^/]+\.xml"
-            if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
-                raise _unsupported_part(resolved, f"{suffix} target must be canonical")
-        elif suffix in ("styles", "sharedStrings", "theme"):
-            pattern = {
-                "styles": r"xl/styles\.xml",
-                "sharedStrings": r"xl/sharedStrings\.xml",
-                "theme": r"xl/theme/theme\d+\.xml",
-            }[suffix]
-            if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
-                raise _unsupported_part(resolved, f"{suffix} target must be canonical")
-
-    def collect_sheet_ids(elem) -> None:
-        if _local(elem.tag) == "sheet":
-            rid = ""
-            for key, value in elem.attrib.items():
-                if key.endswith("}id") or key == "r:id":
-                    rid = value
-                    break
-            if not rid or rid not in workbook_rels:
-                raise _unsupported_part("xl/workbook.xml", "sheet r:id missing from workbook relationships")
-            suffix = workbook_rels[rid][0]
-            if suffix not in ("worksheet", "chartsheet"):
-                raise _unsupported_part("xl/workbook.xml", f"sheet r:id points to {suffix} relationship")
-
-    _iter_xml(archive, "xl/workbook.xml", manifest_cap, deadline, collect_sheet_ids, budget=manifest_budget)
-    if not any(suffix == "worksheet" for suffix, _, _ in workbook_rels.values()):
-        raise TableError("XLSX 无法打开：工作簿里没有工作表。", code="xlsx_corrupt")
-
-    max_elements, max_attrs, max_text, aux_elements = _scaled_xml_budgets(lim)
-    package_budget = _XmlBudget(max_elements, max_attrs, max_text, aux_elements=aux_elements)
-    shared_limit = min(current_max_shared_string_elements(), max(100_000, lim.max_cells * 8))
-    shared_budget = _XmlBudget(shared_limit, shared_limit * 4, max_text)
-    xml_parts = [
-        name
-        for name in names
-        if name.endswith((".xml", ".rels", ".vml")) or overrides.get(name, "").endswith(("xml", "+xml"))
-    ]
-    for part in sorted(xml_parts):
-        if part == ct_name or part.endswith(".rels"):
-            continue
-        ctype = overrides.get(part, "")
-        if ctype.endswith("worksheet+xml") or part.startswith("xl/worksheets/"):
-            continue
-        if part == "xl/sharedStrings.xml":
-            _iter_xml(
-                archive,
-                part,
-                lim.max_xlsx_uncompressed_bytes,
-                deadline,
-                budget=shared_budget,
-                max_quote_bytes=max_text,
-            )
-            continue
-        _iter_xml(
-            archive,
-            part,
-            lim.max_xlsx_uncompressed_bytes,
-            deadline,
-            budget=package_budget,
-            max_quote_bytes=max_text,
-        )
-
-
-def _read_shared_strings(
-    archive: zipfile.ZipFile, deadline: Deadline | None = None, limits: Limits | None = None
-) -> tuple[array, array, array]:
-    """记录每条共享字符串的字符数、UTF-8 字节数与非空白标记（不保留文本内容）。"""
-    lim = limits or current_limits()
-    chars = array("I")
-    byte_lens = array("I")
-    non_space = array("b")
-    name = "xl/sharedStrings.xml"
-    if name not in archive.namelist():
-        return chars, byte_lens, non_space
-    _, _, max_xml_text, _ = _scaled_xml_budgets(lim)
-    shared_limit = min(current_max_shared_string_elements(), max(100_000, lim.max_cells * 8))
-    root = None
-    depth = 0
-    elements = 0
-    text_bytes = 0
-    try:
-        with _SafeStream(archive.open(name), name, None, max_quote_bytes=max_xml_text) as stream:
-            si_chars = 0
-            si_bytes = 0
-            si_non_space = False
-            events = 0
-            for event, elem in ET.iterparse(stream, events=("start", "end")):
-                tag = _local(elem.tag)
-                if event == "start":
-                    depth += 1
-                    elements += 1
-                    if elements > shared_limit:
-                        raise _aux_too_large(name, "elements", elements, shared_limit)
-                    if depth > 64:
-                        raise _aux_too_large(name, "xml_depth", depth, 64)
-                    if tag == "si":
-                        si_chars = 0
-                        si_bytes = 0
-                        si_non_space = False
-                    if root is None:
-                        root = elem
-                else:
-                    depth -= 1
-                    if tag == "t":
-                        text = elem.text or ""
-                        byte_count = len(text.encode("utf-8"))
-                        si_chars += len(text)
-                        si_bytes += byte_count
-                        text_bytes += byte_count
-                        if text_bytes > max_xml_text:
-                            raise _aux_too_large(name, "text_bytes", text_bytes, max_xml_text)
-                        if text.strip():
-                            si_non_space = True
-                    elif tag == "si":
-                        chars.append(min(si_chars, 0xFFFFFFFF))
-                        byte_lens.append(min(si_bytes, 0xFFFFFFFF))
-                        non_space.append(1 if si_non_space else 0)
-                        elem.clear()
-                events += 1
-                if root is not None and (events & 1023) == 0:
-                    root.clear()
-                if deadline is not None and events % 20000 == 0:
-                    deadline.check("预检 XLSX")
-    except ET.ParseError as exc:
-        raise TableError(
-            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
-            code="xlsx_corrupt",
-        ) from exc
-    return chars, byte_lens, non_space
-
-
 def check_xlsx_uncompressed_size(data: bytes, limits: Limits | None = None) -> None:
     """XLSX 是压缩包：先看解压后的总大小，防止体积不大的压缩炸弹。"""
     lim = limits or current_limits()
@@ -661,6 +387,117 @@ def check_xlsx_uncompressed_size(data: bytes, limits: Limits | None = None) -> N
         )
 
 
+class _SharedStringsProvider:
+    """按需流式解析 sharedStrings：未引用的字符串不读取；请求到哪条解析到哪条。"""
+
+    def __init__(self, archive: zipfile.ZipFile, lim: Limits, deadline: Deadline | None = None) -> None:
+        self.archive = archive
+        self.lim = lim
+        self.deadline = deadline
+        self.name = "xl/sharedStrings.xml"
+        self.exists = self.name in archive.namelist()
+        self.max_elements = min(current_max_shared_string_elements(), max(100_000, lim.max_cells * 8))
+        self.max_text = _scaled_xml_budgets(lim)[2]
+        self.entries: list[tuple[str, int, int, bool]] = []
+        self._gen: Generator[tuple[str, int, int, bool], None, None] | None = None
+        self._exhausted = False
+        self._elements = 0
+        self._text_bytes = 0
+
+    def _iter_entries(self):
+        if not self.exists:
+            return
+        root = None
+        depth = 0
+        events = 0
+        si_texts: list[str] = []
+        si_bytes = 0
+        si_non_space = False
+        with _SafeStream(
+            archive_stream := self.archive.open(self.name), self.name, None, max_quote_bytes=self.max_text
+        ) as stream:
+            try:
+                for event, elem in ET.iterparse(stream, events=("start", "end")):
+                    tag = _local(elem.tag)
+                    if event == "start":
+                        if root is None:
+                            root = elem
+                        depth += 1
+                        self._elements += 1
+                        if depth > 64:
+                            raise _aux_too_large(self.name, "xml_depth", depth, 64)
+                        if self._elements > self.max_elements:
+                            raise _aux_too_large(self.name, "elements", self._elements, self.max_elements)
+                        if tag == "si":
+                            si_texts = []
+                            si_bytes = 0
+                            si_non_space = False
+                    else:
+                        depth -= 1
+                        if tag == "t":
+                            text = elem.text or ""
+                            byte_count = len(text.encode("utf-8"))
+                            si_texts.append(text)
+                            si_bytes += byte_count
+                            self._text_bytes += byte_count
+                            if self._text_bytes > self.max_text:
+                                raise _aux_too_large(self.name, "text_bytes", self._text_bytes, self.max_text)
+                            if text.strip():
+                                si_non_space = True
+                        elif tag == "si":
+                            text = "".join(si_texts)
+                            yield (text, len(text), si_bytes, si_non_space)
+                            elem.clear()
+                        events += 1
+                        if root is not None and (events & 1023) == 0:
+                            root.clear()
+                        if self.deadline is not None and events % 20000 == 0:
+                            self.deadline.check("预检 XLSX")
+            except ET.ParseError as exc:
+                raise TableError(
+                    "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+                    code="xlsx_corrupt",
+                ) from exc
+        del archive_stream
+
+    def lookup(self, index: int) -> tuple[str, int, int, bool]:
+        if index < 0:
+            raise TableError("XLSX 无法打开：共享字符串引用无效，文件可能已损坏。", code="xlsx_corrupt")
+        if self._gen is None and not self._exhausted:
+            if not self.exists:
+                self._exhausted = True
+            else:
+                self._gen = self._iter_entries()
+        if not self._exhausted:
+            gen = self._gen
+            assert gen is not None
+            while len(self.entries) <= index:
+                try:
+                    self.entries.append(next(gen))
+                except StopIteration:
+                    self._exhausted = True
+                    break
+        if index >= len(self.entries):
+            raise TableError("XLSX 无法打开：共享字符串引用无效，文件可能已损坏。", code="xlsx_corrupt")
+        return self.entries[index]
+
+    def close(self) -> None:
+        if self._gen is not None:
+            self._gen.close()
+            self._gen = None
+
+
+def _lookup_shared(shared: object, index: int) -> tuple[int, int, bool]:
+    if isinstance(shared, _SharedStringsProvider):
+        _, chars, bytes_, non_space = shared.lookup(index)
+        return chars, bytes_, non_space
+    shared_any = cast(Any, shared)
+    shared_chars, shared_bytes, shared_non_space = shared_any
+    if index < 0 or index >= len(shared_chars):
+        raise TableError("XLSX 无法打开：共享字符串引用无效，文件可能已损坏。", code="xlsx_corrupt")
+    return int(shared_chars[index]), int(shared_bytes[index]), bool(shared_non_space[index])
+
+
 def _scan_xlsx_sheet_stats(
     stream,
     source: str,
@@ -668,7 +505,7 @@ def _scan_xlsx_sheet_stats(
     limits: Limits | None = None,
     header_rows: int = 1,
     deadline: Deadline | None = None,
-    shared: tuple[array, array, array] | None = None,
+    shared: object | None = None,
 ) -> tuple[int, int, int]:
     """流式扫工作表 XML：真实行数/列号、行号跨度、元素总数、单格长度与引用展开字节。
 
@@ -682,9 +519,6 @@ def _scan_xlsx_sheet_stats(
     lim = limits or current_limits()
     limit_chars = current_max_cell_chars()
     expanded_limit = current_max_expanded_bytes()
-    shared_chars, shared_bytes, shared_non_space = (
-        shared if shared is not None else (array("I"), array("I"), array("b"))
-    )
     rows = 0
     cols = 1
     row_cells = 0
@@ -840,16 +674,11 @@ def _scan_xlsx_sheet_stats(
                                 "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
                                 code="xlsx_corrupt",
                             ) from exc
-                        if index < 0 or index >= len(shared_chars):
-                            raise TableError(
-                                "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
-                                code="xlsx_corrupt",
-                            )
-                        cell_chars = int(shared_chars[index])
+                        cell_chars, shared_byte_count, shared_non_space = _lookup_shared(shared, index)
                         if cell_chars > limit_chars:
                             raise _cell_too_large(cell_chars, limit_chars)
-                        cell_bytes += int(shared_bytes[index])
-                        if shared_non_space[index]:
+                        cell_bytes += shared_byte_count
+                        if shared_non_space:
                             cell_non_space = True
                     else:
                         cell_chars += len(text)
@@ -906,7 +735,7 @@ def scan_xlsx_sheet(
     limits: Limits | None = None,
     header_rows: int = 1,
     deadline: Deadline | None = None,
-    shared: tuple[array, array, array] | None = None,
+    shared: object | None = None,
 ):
     """公开包装：返回（行标签数，最大列号）；详细内容行信息在内部使用。"""
     rows, cols, _ = _scan_xlsx_sheet_stats(stream, source, hint, limits, header_rows, deadline, shared)
@@ -981,17 +810,20 @@ def _scan_part_stats(
     limits: Limits | None = None,
     header_rows: int = 1,
     deadline: Deadline | None = None,
-    shared: tuple[array, array, array] | None = None,
+    shared: object | None = None,
 ) -> tuple[int, int, int]:
     lim = limits or current_limits()
     source = f"这份 XLSX 的工作表「{label}」（{part.rsplit('/', 1)[-1]}，文件共 {total} 个工作表）"
+    own_shared = shared is None
     if shared is None:
-        shared = _read_shared_strings(archive, deadline, lim)
+        shared = _SharedStringsProvider(archive, lim, deadline)
     _, _, max_text, _ = _scaled_xml_budgets(lim)
     with _SafeStream(archive.open(part), part, lim.max_xlsx_uncompressed_bytes, max_quote_bytes=max_text) as stream:
         rows, cols, content_rows = _scan_xlsx_sheet_stats(
             stream, source, XLSX_ONE_SHEET_HINT, lim, header_rows, deadline, shared
         )
+    if own_shared and isinstance(shared, _SharedStringsProvider):
+        shared.close()
     data_rows = max(rows - header_rows, 0)
     check_shape_limits(data_rows, cols, source, XLSX_ONE_SHEET_HINT, lim)
     return rows, cols, content_rows
@@ -1005,7 +837,7 @@ def scan_part(
     limits: Limits | None = None,
     header_rows: int = 1,
     deadline: Deadline | None = None,
-    shared: tuple[array, array, array] | None = None,
+    shared: object | None = None,
 ) -> tuple[int, int]:
     """扫一张工作表并做行列/单元格/资源限额（预检与「跳过空白表」共用同一段逻辑）。"""
     rows, cols, _ = _scan_part_stats(archive, part, label, total, limits, header_rows, deadline, shared)
@@ -1028,93 +860,16 @@ def _pick_xlsx_sheet_structured(
     allow_empty: bool = False,
     deadline: Deadline | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], int, tuple[SkippedSheet, ...]]:
-    """同 ``pick_xlsx_sheet``，但被跳过的工作表带结构化错误 code/params。"""
-    lim = limits or current_limits()
-    try:
-        with zipfile.ZipFile(BytesIO(data)) as archive:
-            _preflight_package(archive, lim, deadline)
-            shared = _read_shared_strings(archive, deadline, lim)
-            names = xlsx_sheet_names(archive)
-            present = set(archive.namelist())
-            parts = [n for n in names if n.startswith("xl/worksheets/") and n in present] or sorted(
-                n for n in present if n.startswith("xl/worksheets/") and "/_rels/" not in n and n.endswith(".xml")
-            )
-            if not parts:
-                return (), (), 0, ()
-            max_sheets = current_max_sheets()
-            if len(parts) > max_sheets:
-                raise TableError(
-                    f"工作簿里有 {len(parts)} 个工作表，超过上限 {max_sheets} 个；请拆分或用 Excel 删掉用不到的表格。",
-                    code="limit_sheets",
-                    params={"sheets": len(parts), "limit": max_sheets},
-                )
-            labels = tuple(names.get(part) or f"第 {index} 个工作表" for index, part in enumerate(parts, 1))
-            folded: dict[str, list[str]] = {}
-            for name in labels:
-                folded.setdefault(name.casefold(), []).append(name)
-            duplicate_names = sorted(name for names in folded.values() if len(names) > 1 for name in names)
-            if duplicate_names:
-                raise TableError(
-                    f"工作簿里有重复的工作表名：{'、'.join(duplicate_names[:5])}；请改成唯一名称后重试。",
-                    code="duplicate_sheet_names",
-                    params={"sheets": duplicate_names[:5]},
-                )
-            total = len(parts)
-            if sheet is not None:
-                if sheet not in labels:
-                    raise TableError(
-                        f"工作簿里没有名为「{sheet}」的工作表，可选：{'、'.join(labels)}。",
-                        code="sheet_not_found",
-                        params={"sheet": sheet, "available": list(labels)},
-                    )
-                targets: range | list[int] = [labels.index(sheet)]
-            else:
-                targets = range(total)
-            skipped: list[SkippedSheet] = []
-            fallback_index: int | None = None
-            for index in targets:
-                try:
-                    rows, _, content_rows = _scan_part_stats(
-                        archive, parts[index], labels[index], total, lim, header_rows, deadline, shared
-                    )
-                except TableError as exc:
-                    if sheet is not None:
-                        raise  # 用户点名要的表，任何超限/坏数据必须照实报错
-                    skipped.append(SkippedSheet(labels[index], limit_reason(exc), exc.code, dict(exc.params)))
-                    continue
-                if sheet is not None:
-                    return labels, tuple(parts), index, tuple(skipped)
-                if content_rows > 0:
-                    return labels, tuple(parts), index, tuple(skipped)
-                # 只有表头/空白行的表先记住，继续找有内容行的工作表；找不到才回退它
-                if allow_empty and rows >= header_rows and fallback_index is None:
-                    fallback_index = index
-            if fallback_index is not None:
-                return labels, tuple(parts), fallback_index, tuple(skipped)
-            if skipped:
-                detail = "；".join(f"「{item.name}」{item.reason}" for item in skipped)
-                raise TableError(
-                    f"这个文件的每张工作表都超过了单表上限：{detail}。请拆分文件，或先用 Excel 删掉用不到的表再上传。",
-                    code="all_sheets_over_limit",
-                    params={
-                        "sheets": [
-                            {"name": item.name, "reason_code": item.code, "reason_params": item.params}
-                            for item in skipped
-                        ]
-                    },
-                )
-            hint = (
-                f"当前「表头在第几行」是第 {header_rows} 行，如果表头没这么靠下，把它调小再试。"
-                if header_rows > 1
-                else ""
-            )
-            raise TableError(
-                "工作簿里没有数据行（所有工作表都为空，或只有表头）。" + hint,
-                code="xlsx_all_sheets_empty",
-                params={"header_row": header_rows},
-            )
-    except zipfile.BadZipFile:
-        return (), (), 0, ()
+    """公开旧接口包装：内部走净化 zip 预检流程。"""
+    prepared = prepare_xlsx_read(
+        data,
+        sheet,
+        limits,
+        header_rows=header_rows,
+        allow_empty=allow_empty,
+        deadline=deadline,
+    )
+    return prepared.labels, prepared.parts, prepared.index, prepared.skipped
 
 
 def pick_xlsx_sheet(
@@ -1130,3 +885,455 @@ def pick_xlsx_sheet(
         data, sheet, limits, header_rows, allow_empty=allow_empty, deadline=deadline
     )
     return labels, parts, index, tuple((item.name, item.reason) for item in skipped)
+
+
+# ---------------------------------------------------------------- 净化 zip 管线
+
+
+class SanitizedWorkbook:
+    """预检 + 选中工作表后的净化结果：只含白名单部件的 zip 字节。"""
+
+    def __init__(
+        self,
+        labels: tuple[str, ...],
+        parts: tuple[str, ...],
+        index: int,
+        skipped: tuple[SkippedSheet, ...],
+        data: bytes,
+        stripped_active: tuple[str, ...],
+    ) -> None:
+        self.labels = labels
+        self.parts = parts
+        self.index = index
+        self.skipped = skipped
+        self.data = data
+        self.stripped_active = stripped_active
+
+
+def _qname(base_tag: str, local: str) -> str:
+    if base_tag.startswith("{") and "}" in base_tag:
+        return base_tag[: base_tag.index("}") + 1] + local
+    return local
+
+
+def _xml_attr(value: object) -> str:
+    return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _sanitize_sheet_xml(raw: bytes, provider: _SharedStringsProvider, name: str) -> bytes:
+    """只保留 sheetData 单元格值与 mergeCells；共享串展开为 inlineStr，公式/富文本/绘图剥离。"""
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError as exc:
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
+    new_root = ET.Element(root.tag)
+    for child in root:
+        lname = _local(child.tag)
+        if lname == "sheetData":
+            new_data = ET.SubElement(new_root, child.tag)
+            for row in child:
+                if _local(row.tag) != "row":
+                    continue
+                new_row = ET.SubElement(new_data, row.tag)
+                if row.get("r"):
+                    new_row.set("r", row.get("r") or "")
+                for cell in row:
+                    if _local(cell.tag) != "c":
+                        continue
+                    new_cell = ET.SubElement(new_row, cell.tag)
+                    ref = cell.get("r")
+                    if ref:
+                        new_cell.set("r", ref)
+                    style = cell.get("s")
+                    if style is not None:
+                        new_cell.set("s", style)
+                    ctype = cell.get("t") or ""
+                    v_elem = next((ch for ch in cell if _local(ch.tag) == "v"), None)
+                    v_text = (v_elem.text or "") if v_elem is not None else ""
+                    if ctype == "s":
+                        try:
+                            idx = int(v_text.strip())
+                        except ValueError as exc:
+                            raise TableError(
+                                "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
+                                code="xlsx_corrupt",
+                            ) from exc
+                        text = provider.lookup(idx)[0]
+                        new_cell.set("t", "inlineStr")
+                        is_el = ET.SubElement(new_cell, _qname(cell.tag, "is"))
+                        t_el = ET.SubElement(is_el, _qname(cell.tag, "t"))
+                        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                        t_el.text = text
+                    elif ctype == "inlineStr":
+                        is_elem = next((ch for ch in cell if _local(ch.tag) == "is"), None)
+                        text = "".join(
+                            (t.text or "")
+                            for t in (is_elem.iter() if is_elem is not None else [])
+                            if _local(t.tag) == "t"
+                        )
+                        new_cell.set("t", "inlineStr")
+                        is_el = ET.SubElement(new_cell, _qname(cell.tag, "is"))
+                        t_el = ET.SubElement(is_el, _qname(cell.tag, "t"))
+                        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+                        t_el.text = text
+                    else:
+                        if ctype:
+                            new_cell.set("t", ctype)
+                        if v_elem is not None:
+                            new_v = ET.SubElement(new_cell, _qname(cell.tag, "v"))
+                            new_v.text = v_text
+        elif lname == "mergeCells":
+            new_merges = ET.SubElement(new_root, child.tag)
+            count = 0
+            for merge in child:
+                if _local(merge.tag) != "mergeCell":
+                    continue
+                ref = merge.get("ref")
+                if ref:
+                    item = ET.SubElement(new_merges, merge.tag)
+                    item.set("ref", ref)
+                    count += 1
+            new_merges.set("count", str(count))
+    del name
+    if new_root.tag.startswith("{") and "}" in new_root.tag:
+        ET.register_namespace("", new_root.tag[1 : new_root.tag.index("}")])
+    return ET.tostring(new_root, encoding="utf-8", xml_declaration=True)
+
+
+def _build_sanitized_zip(
+    sheet_bytes: bytes,
+    sheet_name: str,
+    date_1904: bool,
+    styles_bytes: bytes | None,
+) -> bytes:
+    ct = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        + (
+            '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+            if styles_bytes is not None
+            else ""
+        )
+        + "</Types>"
+    ).encode("utf-8")
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    ).encode("utf-8")
+    wb_props = '<workbookPr date1904="1"/>' if date_1904 else ""
+    workbook = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        + wb_props
+        + f'<sheets><sheet name="{_xml_attr(sheet_name)}" sheetId="1" r:id="rId1"/></sheets></workbook>'
+    ).encode("utf-8")
+    rel_items = [
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+    ]
+    if styles_bytes is not None:
+        rel_items.append(
+            '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        )
+    wb_rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        + "".join(rel_items)
+        + "</Relationships>"
+    ).encode("utf-8")
+    out = BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("[Content_Types].xml", ct)
+        archive.writestr("_rels/.rels", rels)
+        archive.writestr("xl/workbook.xml", workbook)
+        archive.writestr("xl/_rels/workbook.xml.rels", wb_rels)
+        archive.writestr("xl/worksheets/sheet1.xml", sheet_bytes)
+        if styles_bytes is not None:
+            archive.writestr("xl/styles.xml", styles_bytes)
+    return out.getvalue()
+
+
+def _read_bounded(archive: zipfile.ZipFile, part: str, lim: Limits, max_quote: int) -> bytes:
+    chunks: list[bytes] = []
+    with _SafeStream(archive.open(part), part, lim.max_xlsx_uncompressed_bytes, max_quote_bytes=max_quote) as stream:
+        while True:
+            piece = stream.read(65536)
+            if not piece:
+                break
+            chunks.append(piece)
+    return b"".join(chunks)
+
+
+def prepare_xlsx_read(
+    data: bytes,
+    sheet: str | None = None,
+    limits: Limits | None = None,
+    header_rows: int = 1,
+    allow_empty: bool = False,
+    deadline: Deadline | None = None,
+) -> SanitizedWorkbook:
+    """预检并生成只含白名单部件的净化 zip（仅 workbook/选中表/styles 等读取集）。"""
+    lim = limits or current_limits()
+    try:
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            infos = archive.infolist()
+            limit_zip = current_max_zip_entries()
+            if len(infos) > limit_zip:
+                raise _aux_too_large("zip", "entries", len(infos), limit_zip)
+            names: list[str] = []
+            seen_names: set[str] = set()
+            stripped: list[str] = []
+            for info in infos:
+                name = info.filename
+                if name in seen_names:
+                    raise _unsupported_part(name, "duplicate zip entry")
+                if name.startswith("/") or "\\" in name or ".." in name.split("/"):
+                    raise _unsupported_part(name, "unsafe path")
+                if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise _unsupported_part(name, "compression must be STORED or DEFLATE")
+                if info.flag_bits & 0x1:
+                    raise _unsupported_part(name, "encrypted zip entry")
+                low_name = name.casefold()
+                if (
+                    "vbaproject" in low_name
+                    or low_name.startswith("xl/activex/")
+                    or low_name.startswith("xl/embeddings/")
+                    or low_name.startswith("xl/ctrlprops/")
+                ):
+                    stripped.append(name)
+                seen_names.add(name)
+                names.append(name)
+            if "xl/workbook.xml" not in seen_names:
+                raise TableError("XLSX 无法打开：找不到工作簿部件 xl/workbook.xml。", code="xlsx_corrupt")
+            manifest_cap = min(current_max_manifest_bytes(), lim.max_xlsx_uncompressed_bytes)
+            manifest_elements = current_max_manifest_elements()
+            manifest_budget = _XmlBudget(manifest_elements, manifest_elements * 4, current_max_manifest_bytes() * 4)
+            root_rels_name = "_rels/.rels"
+            wb_rels_name = "xl/_rels/workbook.xml.rels"
+            root_rels: list[tuple[str, str, str, str]] = []
+            workbook_rels: dict[str, tuple[str, str, str]] = {}
+            for rels_name in [n for n in names if n in (root_rels_name, wb_rels_name)]:
+                if rels_name == root_rels_name:
+                    base = ""
+                elif rels_name == wb_rels_name:
+                    base = "xl"
+                else:
+                    folder, _ = posixpath.split(rels_name)
+                    base = posixpath.dirname(folder) if posixpath.basename(folder) == "_rels" else ""
+                seen_ids: set[str] = set()
+
+                def collect_rel(elem, rels_name=rels_name, base=base, seen_ids=seen_ids) -> None:
+                    if _local(elem.tag) != "Relationship":
+                        return
+                    rid = elem.get("Id") or ""
+                    if not rid or rid in seen_ids:
+                        raise _unsupported_part(rels_name, "duplicate or empty relationship Id")
+                    seen_ids.add(rid)
+                    if rels_name not in (root_rels_name, wb_rels_name):
+                        return
+                    suffix = (elem.get("Type") or "").rsplit("/", 1)[-1]
+                    target = elem.get("Target") or ""
+                    mode = elem.get("TargetMode") or ""
+                    resolved = _resolve_rel(base, target)
+                    if rels_name == root_rels_name:
+                        root_rels.append((rid, suffix, resolved, mode))
+                    else:
+                        workbook_rels[rid] = (suffix, resolved, mode)
+
+                _iter_xml(archive, rels_name, manifest_cap, deadline, collect_rel, budget=manifest_budget)
+
+            for _, suffix, resolved, mode in root_rels:
+                if suffix == "officeDocument" and (mode == "External" or resolved != "xl/workbook.xml"):
+                    raise _unsupported_part(resolved, "workbook relationship must target xl/workbook.xml")
+            styles_part = None
+            for rid, (suffix, resolved, mode) in workbook_rels.items():
+                if suffix in ("worksheet", "chartsheet"):
+                    pattern = r"xl/worksheets/[^/]+\.xml" if suffix == "worksheet" else r"xl/chartsheets/[^/]+\.xml"
+                    if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
+                        raise _unsupported_part(resolved, f"{suffix} target must be canonical")
+                elif suffix in ("styles", "sharedStrings", "theme"):
+                    pattern = {
+                        "styles": r"xl/styles\.xml",
+                        "sharedStrings": r"xl/sharedStrings\.xml",
+                        "theme": r"xl/theme/theme\d+\.xml",
+                    }[suffix]
+                    if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
+                        raise _unsupported_part(resolved, f"{suffix} target must be canonical")
+                    if suffix == "styles":
+                        styles_part = resolved
+
+            sheets: list[tuple[str, str]] = []
+            date_1904 = False
+
+            def collect_workbook(elem) -> None:
+                nonlocal date_1904
+                tag = _local(elem.tag)
+                if tag == "workbookPr" and str(elem.get("date1904") or "").lower() in ("1", "true"):
+                    date_1904 = True
+                if tag == "sheet":
+                    sname = elem.get("name")
+                    rid = ""
+                    for key, value in elem.attrib.items():
+                        if key.endswith("}id") or key == "r:id":
+                            rid = value
+                            break
+                    if not sname or not rid or rid not in workbook_rels:
+                        raise _unsupported_part("xl/workbook.xml", "sheet r:id missing from workbook relationships")
+                    suffix, target, mode = workbook_rels[rid]
+                    if suffix not in ("worksheet", "chartsheet"):
+                        raise _unsupported_part("xl/workbook.xml", f"sheet r:id points to {suffix} relationship")
+                    if suffix == "worksheet" and mode != "External":
+                        sheets.append((sname, target))
+
+            _iter_xml(archive, "xl/workbook.xml", manifest_cap, deadline, collect_workbook, budget=manifest_budget)
+            if not sheets:
+                return SanitizedWorkbook((), (), 0, (), b"", tuple(stripped))
+            parts = [target for _, target in sheets]
+            labels = tuple(name for name, _ in sheets)
+            if len(parts) > current_max_sheets():
+                raise TableError(
+                    f"工作簿里有 {len(parts)} 个工作表，超过上限 {current_max_sheets()} 个；请拆分或用 Excel 删掉用不到的表格。",
+                    code="limit_sheets",
+                    params={"sheets": len(parts), "limit": current_max_sheets()},
+                )
+            folded: dict[str, list[str]] = {}
+            for name in labels:
+                folded.setdefault(name.casefold(), []).append(name)
+            duplicate_names = sorted(name for names in folded.values() if len(names) > 1 for name in names)
+            if duplicate_names:
+                raise TableError(
+                    f"工作簿里有重复的工作表名：{'、'.join(duplicate_names[:5])}；请改成唯一名称后重试。",
+                    code="duplicate_sheet_names",
+                    params={"sheets": duplicate_names[:5]},
+                )
+            if styles_part is not None:
+                max_elements, max_attrs, max_text, aux_elements = _scaled_xml_budgets(lim)
+                style_budget = _XmlBudget(max_elements, max_attrs, max_text, aux_elements=aux_elements)
+                _iter_xml(
+                    archive,
+                    styles_part,
+                    lim.max_xlsx_uncompressed_bytes,
+                    deadline,
+                    budget=style_budget,
+                    max_quote_bytes=max_text,
+                )
+            provider = _SharedStringsProvider(archive, lim, deadline)
+            try:
+                total = len(parts)
+                if sheet is not None:
+                    if sheet not in labels:
+                        raise TableError(
+                            f"工作簿里没有名为「{sheet}」的工作表，可选：{'、'.join(labels)}。",
+                            code="sheet_not_found",
+                            params={"sheet": sheet, "available": list(labels)},
+                        )
+                    targets: range | list[int] = [labels.index(sheet)]
+                else:
+                    targets = range(total)
+                skipped: list[SkippedSheet] = []
+                fallback_index: int | None = None
+                selected_index: int | None = None
+                max_rows_seen = 0
+                for index in targets:
+                    try:
+                        rows, _, content_rows = _scan_part_stats(
+                            archive, parts[index], labels[index], total, lim, header_rows, deadline, provider
+                        )
+                        max_rows_seen = max(max_rows_seen, rows)
+                    except TableError as exc:
+                        if sheet is not None:
+                            raise
+                        skipped.append(SkippedSheet(labels[index], limit_reason(exc), exc.code, dict(exc.params)))
+                        continue
+                    if sheet is not None or content_rows > 0:
+                        selected_index = index
+                        break
+                    if allow_empty and rows >= header_rows and fallback_index is None:
+                        fallback_index = index
+                if selected_index is None:
+                    selected_index = fallback_index
+                if selected_index is None:
+                    if skipped:
+                        detail = "；".join(f"「{item.name}」{item.reason}" for item in skipped)
+                        raise TableError(
+                            f"这个文件的每张工作表都超过了单表上限：{detail}。请拆分文件，或先用 Excel 删掉用不到的表再上传。",
+                            code="all_sheets_over_limit",
+                            params={
+                                "sheets": [
+                                    {"name": item.name, "reason_code": item.code, "reason_params": item.params}
+                                    for item in skipped
+                                ]
+                            },
+                        )
+                    if max_rows_seen > 0 and max_rows_seen < header_rows and sheet is None:
+                        first = labels[0]
+                        raise TableError(
+                            f"工作表「{first}」里找不到第 {header_rows} 行可作表头（这张表可能比这更短）；"
+                            "请把「表头在第几行」改小，或换一张有数据的表。",
+                            code="xlsx_header_too_large",
+                            params={"sheet": first, "header_row": header_rows},
+                        )
+                    raise TableError(
+                        "工作簿里没有数据行（所有工作表都为空，或只有表头）。",
+                        code="xlsx_all_sheets_empty",
+                        params={"header_row": header_rows},
+                    )
+                _, _, max_text, _ = _scaled_xml_budgets(lim)
+                raw_sheet = _read_bounded(archive, parts[selected_index], lim, max_text)
+                sanitized_sheet = _sanitize_sheet_xml(raw_sheet, provider, parts[selected_index])
+                styles_bytes = None
+                if styles_part is not None:
+                    styles_bytes = _read_bounded(archive, styles_part, lim, max_text)
+                sanitized = _build_sanitized_zip(sanitized_sheet, labels[selected_index], date_1904, styles_bytes)
+                return SanitizedWorkbook(
+                    labels,
+                    tuple(parts),
+                    selected_index,
+                    tuple(skipped),
+                    sanitized,
+                    tuple(stripped),
+                )
+            finally:
+                provider.close()
+    except TableError:
+        raise
+    except Exception as exc:
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
+
+
+def sanitize_xlsx_part(
+    data: bytes,
+    part: str,
+    label: str,
+    limits: Limits | None = None,
+    deadline: Deadline | None = None,
+) -> bytes:
+    """按需为另一张表重建净化 zip（空表回退循环使用）。"""
+    lim = limits or current_limits()
+    with zipfile.ZipFile(BytesIO(data)) as archive:
+        provider = _SharedStringsProvider(archive, lim, deadline)
+        try:
+            _scan_part_stats(archive, part, label, 1, lim, 1, deadline, provider)
+            _, _, max_text, _ = _scaled_xml_budgets(lim)
+            raw_sheet = _read_bounded(archive, part, lim, max_text)
+            sheet_bytes = _sanitize_sheet_xml(raw_sheet, provider, part)
+            styles_bytes = (
+                _read_bounded(archive, "xl/styles.xml", lim, max_text)
+                if "xl/styles.xml" in archive.namelist()
+                else None
+            )
+            return _build_sanitized_zip(sheet_bytes, label, False, styles_bytes)
+        finally:
+            provider.close()

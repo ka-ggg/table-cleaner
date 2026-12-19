@@ -44,11 +44,20 @@
 - 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
 - sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
 
+### 架构（PR #26 第八轮复审：净化 zip 管线）
+
+- 预检后重建只含白名单部件的内存净化 zip 再交给 openpyxl/pandas：`[Content_Types].xml`、`_rels/.rels`、最小 `xl/workbook.xml`、最小 workbook rels、选中工作表（仅保留 sheetData 单元格值与 mergeCells；共享串按需转 inlineStr、inline 富文本展平、公式剥离保留缓存值、保留单元格样式索引）、可选 `xl/styles.xml`、保留 date1904。
+- `docProps`、`chartsheets`、`drawings`、`charts`、批注、透视表、外部超链接、`threadedComments`、`slicerCache`、`richData`、`theme`、未引用 sharedStrings、未选工作表不再被解析；清单 `[Content_Types].xml` 直接忽略并重建。
+- sharedStrings 改为按需懒解析：选中表未引用的 88 万共享串完全不读；仅被引用条目解析并内联，仍受元素/文本/深度预算约束。
+- VBA 宏/ActiveX/嵌入 OLE/ctrlProps 在净化时剥离并提示 `xlsx_active_content_stripped`（不再拒绝文件），公开口径写入 README/PRIVACY/zh/YAML。
+- 预检预算仍在加载前拦截：选中表/样式元素/属性/文本预算、清单与 workbook rels 100k 元素/8MB、zip 条目/压缩方式/加密/路径安全；超限不进入 pandas/openpyxl。
+- 新增 `tests/test_review8_fixes_core.py`（净化 zip 白名单、命名部件剥离、88 万共享串懒跳过、ActiveX 剥离、加载前预算、文档口径）；RSS 校准为顶格大文本 clean 子进程 `VmHWM`（约 207MB < 256MB）。
+
 ### 修复（PR #26 第七轮复审：全部件预算与 ActiveX 口径）
 
 - 全部非工作表 XML 部件纳入共享聚合预算（含 workbook/styles/theme/docProps/chartsheet/drawing/chart 等），清单/关系部件独立元素预算（100,000 元素、8MB 上限），sharedStrings 元素预算按 Limits 缩放并设 500,000 全局上限；清单/共享串 190 万/88 万元素滥用可快速拒绝。
 - 未选工作表保持仅包级检查；选中工作表使用独立缩放预算。
-- VBA 宏（vbaProject）、ActiveX、嵌入 OLE/ctrlProps 部件与 macroEnabled 内容类型统一拒绝为 `xlsx_active_content`（不读取），写入 README/PRIVACY/zh/YAML 公开口径。
+- VBA 宏（vbaProject）、ActiveX、嵌入 OLE/ctrlProps 部件与 macroEnabled 内容类型统一拒绝为 `xlsx_active_content`（不读取），写入 README/PRIVACY/zh/YAML 公开口径。（第八轮已改为净化 zip 剥离并提示 `xlsx_active_content_stripped`。）
 - RSS 校准改为顶格大文本 CSV clean（9,999 行 × 2 列、约 8.1MB、~20k 字符×20k 单元格上下限内），子进程读取 `/proc/self/status VmHWM`，避免 ru_maxrss 跨 exec 继承导致 3.11 CI 误报；实测 207MB < 256MB。
 - 文档限额口径修正（报告 512KB、清单/共享串元素预算、聚合预算范围）；修复 zwsp 重复导出叠加；`quote_bytes` 只计引号内内容；支持旧环境变量 `TABLE_CLEANER_MAX_MANIFEST_KB`；删除死代码 `_scan_aux_part`/`tag_len`。
 
