@@ -85,6 +85,7 @@ from .limits import (
     current_limits,
     raise_shape_limit,
 )
+from .notices import ISSUE_KEYS, STEP_KEYS, Notice
 from .rules import (
     _PLAIN_NUMBER_RE as _PLAIN_NUMBER_RE,
 )
@@ -177,6 +178,10 @@ __all__ = [
     "raise_shape_limit",
     "Deadline",
     "TableError",
+    # 结构化说明与稳定代码（英文适配层/编程式入口使用）
+    "Notice",
+    "STEP_KEYS",
+    "ISSUE_KEYS",
     # 读取
     "ALLOWED_EXTS",
     "CSV_DELIMITERS",

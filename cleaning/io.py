@@ -12,10 +12,11 @@ import pandas as pd
 
 from .errors import Deadline, TableError
 from .limits import Limits, check_shape_limits, current_limits
+from .notices import Notice
 from .xlsx_scan import (
+    _pick_xlsx_sheet_structured,
     check_xlsx_uncompressed_size,
     count_data_merges,
-    pick_xlsx_sheet,
     scan_part,
 )
 
@@ -31,6 +32,7 @@ class LoadedTable(NamedTuple):
     notes: list[str]  # 需要告诉用户、但不阻断流程的说明
     sheet_name: str | None = None  # 实际读取的工作表名；CSV 没有工作表，是 None
     sheet_names: tuple[str, ...] = ()  # 工作簿里的全部工作表名（工作簿顺序）；CSV 是空元组
+    notice_items: tuple[Notice, ...] = ()  # 与 notes 顺序对应的结构化说明
 
 
 # ---------------------------------------------------------------- 入口
@@ -54,17 +56,26 @@ def load_table(
     lim = limits or current_limits()
     name = (filename or "").lower()
     if not name.endswith(ALLOWED_EXTS):
-        raise TableError("只支持 .csv 和 .xlsx 文件，请先用 Excel 另存为这两种格式。")
+        raise TableError(
+            "只支持 .csv 和 .xlsx 文件，请先用 Excel 另存为这两种格式。",
+            code="unsupported_file_type",
+        )
     if not data:
-        raise TableError("文件是空的（0 字节），请确认有没有选错文件。")
+        raise TableError("文件是空的（0 字节），请确认有没有选错文件。", code="empty_file")
     if len(data) > lim.max_upload_bytes:
         size_mb = len(data) / 1024 / 1024
         raise TableError(
             f"文件太大（{size_mb:.1f} MB），当前上限是 {lim.max_upload_mb} MB。"
-            "请拆分成多个小文件再上传，也可以在左侧「高级设置」里临时调大上传上限。"
+            "请拆分成多个小文件再上传，也可以在左侧「高级设置」里临时调大上传上限。",
+            code="file_too_large",
+            params={"size_mb": size_mb, "limit_mb": lim.max_upload_mb},
         )
     if header_row < 1:
-        raise TableError("「表头在第几行」必须从第 1 行起算，请填 1 或更大的数字。")
+        raise TableError(
+            "「表头在第几行」必须从第 1 行起算，请填 1 或更大的数字。",
+            code="invalid_header_row",
+            params={"header_row": header_row},
+        )
 
     deadline = Deadline(timeout)
     if name.endswith(".csv"):
@@ -129,16 +140,19 @@ def _estimate_csv_shape(
 
 def _csv_header_too_large(header_row: int) -> TableError:
     return TableError(
-        f"CSV 里找不到第 {header_row} 行可作表头（文件可能比这更短）；请把「表头在第几行」改小，或确认选对了文件。"
+        f"CSV 里找不到第 {header_row} 行可作表头（文件可能比这更短）；请把「表头在第几行」改小，或确认选对了文件。",
+        code="csv_header_too_large",
+        params={"header_row": header_row},
     )
 
 
 def _read_csv(data: bytes, header_row: int, deadline: Deadline, limits: Limits) -> LoadedTable:
     if b"\x00" in data:
         raise TableError(
-            "文件里有二进制内容或使用了不支持的编码，无法按文本读取；请用 Excel 另存为「CSV UTF-8」后重试。"
+            "文件里有二进制内容或使用了不支持的编码，无法按文本读取；请用 Excel 另存为「CSV UTF-8」后重试。",
+            code="csv_binary",
         )
-    notes: list[str] = []
+    notices: list[Notice] = []
     for encoding in ("utf-8-sig", "gb18030"):
         text = data.decode(encoding, errors="ignore")
         delimiter = _detect_delimiter(text)
@@ -161,38 +175,60 @@ def _read_csv(data: bytes, header_row: int, deadline: Deadline, limits: Limits) 
         except pd.errors.EmptyDataError:
             if header_row > 1:
                 raise _csv_header_too_large(header_row) from None
-            raise TableError("CSV 里没有任何数据（文件为空，或只有空白字符）。") from None
+            raise TableError("CSV 里没有任何数据（文件为空，或只有空白字符）。", code="csv_empty") from None
         except pd.errors.ParserError as exc:
             if "Passed header=" in str(exc):  # 表头行比文件还靠下
                 raise _csv_header_too_large(header_row) from None
-            raise TableError(f"CSV 格式无法解析，请检查是否用{CSV_DELIMITERS[delimiter]}分隔、引号是否成对。") from exc
+            raise TableError(
+                f"CSV 格式无法解析，请检查是否用{CSV_DELIMITERS[delimiter]}分隔、引号是否成对。",
+                code="csv_parse_error",
+                params={"delimiter": delimiter},
+            ) from exc
         if header_row > 1:
-            notes.append(
-                f"已把第 {header_row} 行作为表头，上面 {header_row - 1} 行已忽略；"
-                "如果数据行被少吃掉了，请把「表头在第几行」调小。"
+            notices.append(
+                Notice(
+                    "header_row_ignored",
+                    f"已把第 {header_row} 行作为表头，上面 {header_row - 1} 行已忽略；"
+                    "如果数据行被少吃掉了，请把「表头在第几行」调小。",
+                    {"header_row": header_row, "ignored_rows": header_row - 1},
+                )
             )
         if delimiter != ",":
             name = CSV_DELIMITERS[delimiter]
-            notes.append(
-                f"文件是{name}分隔的（不是逗号），已自动按{name}解析；"
-                "如果分列不对，请用 Excel 另存为「CSV UTF-8（逗号分隔）」再上传。"
+            notices.append(
+                Notice(
+                    "csv_delimiter",
+                    f"文件是{name}分隔的（不是逗号），已自动按{name}解析；"
+                    "如果分列不对，请用 Excel 另存为「CSV UTF-8（逗号分隔）」再上传。",
+                    {"delimiter": delimiter, "delimiter_name": name},
+                )
             )
         if encoding == "gb18030":
-            notes.append(
-                "文件不是 UTF-8 编码，已按 GB18030（兼容 GBK）读取；"
-                "如果看到乱码，请用 Excel 另存为「CSV UTF-8」再上传。"
+            notices.append(
+                Notice(
+                    "csv_encoding_fallback",
+                    "文件不是 UTF-8 编码，已按 GB18030（兼容 GBK）读取；"
+                    "如果看到乱码，请用 Excel 另存为「CSV UTF-8」再上传。",
+                )
             )
         df = _require_data(df, "文件", limits)  # 解析后再确认一次实际行列/单元格
         df = _blank_to_na(df)
         if df.shape[1] == 1:
-            notes.append(
-                "这个文件只解析出一列：没有识别到逗号、分号、制表符或竖线分隔符。"
-                "如果内容本来应该分列，请确认原文件格式，或用 Excel 另存为"
-                "「CSV UTF-8（逗号分隔）」再上传。"
+            notices.append(
+                Notice(
+                    "csv_single_column",
+                    "这个文件只解析出一列：没有识别到逗号、分号、制表符或竖线分隔符。"
+                    "如果内容本来应该分列，请确认原文件格式，或用 Excel 另存为"
+                    "「CSV UTF-8（逗号分隔）」再上传。",
+                )
             )
-        df, header_notes = _normalize_headers(df)
-        return LoadedTable(df, notes + header_notes)
-    raise TableError("CSV 编码无法识别，请用 Excel 另存为「CSV UTF-8」后重试。")
+        df, header_notices = _normalize_headers_detailed(df)
+        notices.extend(header_notices)
+        return LoadedTable(df=df, notes=[item.message for item in notices], notice_items=tuple(notices))
+    raise TableError(
+        "CSV 编码无法识别，请用 Excel 另存为「CSV UTF-8」后重试。",
+        code="csv_encoding_unrecognized",
+    )
 
 
 # ---------------------------------------------------------------- XLSX
@@ -205,19 +241,27 @@ def _read_xlsx(
     deadline: Deadline,
     limits: Limits,
 ) -> LoadedTable:
+    notices: list[Notice] = []
     try:
         check_xlsx_uncompressed_size(data, limits)
         deadline.check("预检 XLSX")
-        labels, parts, index, skipped = pick_xlsx_sheet(data, sheet, limits, header_rows=header_row)
+        labels, parts, index, skipped = _pick_xlsx_sheet_structured(data, sheet, limits, header_rows=header_row)
         if not labels:
-            raise TableError("XLSX 无法打开：文件里没有可读取的工作表，请用 Excel 另存为 .xlsx 后重试。")
+            raise TableError(
+                "XLSX 无法打开：文件里没有可读取的工作表，请用 Excel 另存为 .xlsx 后重试。",
+                code="xlsx_no_sheets",
+            )
         book = pd.ExcelFile(BytesIO(data), engine="openpyxl")
         merged = 0
         with zipfile.ZipFile(BytesIO(data)) as archive:
             while True:
                 chosen = labels[index]  # 按名字定位：序号不可靠（工作簿里可能有 chart sheet）
                 if chosen not in book.sheet_names:  # 包结构异常时 pandas 看不到这张表
-                    raise TableError(f"XLSX 无法打开：找不到要读取的工作表「{chosen}」，请用 Excel 另存后重试。")
+                    raise TableError(
+                        f"XLSX 无法打开：找不到要读取的工作表「{chosen}」，请用 Excel 另存后重试。",
+                        code="xlsx_sheet_unavailable",
+                        params={"sheet": chosen},
+                    )
                 deadline.check(f"读取工作表「{chosen}」")
                 # keep_default_na=False：单元格里写的 "NA" 是文字，不能当成空值；
                 # dtype=object：先原样收下，否则像 "00123" 这种文本单元格会被推断成数字、前导零丢掉。
@@ -237,49 +281,91 @@ def _read_xlsx(
                 # 下一张要先扫+限额，保证「只对真正要解析的表花资源」。
                 index += 1
                 if index >= len(labels):
-                    raise TableError("工作簿里没有数据行（所有工作表都为空，或只有表头）。")
+                    raise TableError(
+                        "工作簿里没有数据行（所有工作表都为空，或只有表头）。",
+                        code="xlsx_all_sheets_empty",
+                        params={"header_row": header_row},
+                    )
                 scan_part(archive, parts[index], labels[index], len(labels), limits, header_row)
             merged = count_data_merges(archive, parts[index], header_row)
         df = _require_data(df, f"工作表「{chosen}」", limits)  # 上限检查
         df = _blank_to_na(df)
-        df, header_notes = _normalize_headers(df)
+        df, header_notes = _normalize_headers_detailed(df)
         if header_row > 1:
             header_notes.insert(
                 0,
-                f"已把第 {header_row} 行作为表头，上面 {header_row - 1} 行已忽略；"
-                "如果数据行被少吃掉了，请把「表头在第几行」调小。",
+                Notice(
+                    "header_row_ignored",
+                    f"已把第 {header_row} 行作为表头，上面 {header_row - 1} 行已忽略；"
+                    "如果数据行被少吃掉了，请把「表头在第几行」调小。",
+                    {"header_row": header_row, "ignored_rows": header_row - 1},
+                ),
             )
     except TableError:
         raise
     except Exception as exc:  # 损坏文件的异常类型很杂，统一转成用户能看懂的话
-        raise TableError("XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。") from exc
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
 
-    notes: list[str] = []
     if merged:
-        notes.append(
-            f"这张工作表里有 {merged} 处合并单元格压在数据行上：合并区域只有左上角有值，"
-            "其余格子读出来是空的。用第 3 步「删除指定列中有空值的行」时请留意，"
-            "别把这类行当成空值行删掉。"
+        notices.append(
+            Notice(
+                "xlsx_merged_cells",
+                f"这张工作表里有 {merged} 处合并单元格压在数据行上：合并区域只有左上角有值，"
+                "其余格子读出来是空的。用第 3 步「删除指定列中有空值的行」时请留意，"
+                "别把这类行当成空值行删掉。",
+                {"count": merged},
+            )
         )
     if skipped:
-        detail = "；".join(f"「{label}」{reason}" for label, reason in skipped)
-        notes.append(f"这些工作表超出单表上限，已跳过：{detail}。")
+        detail = "；".join(f"「{item.name}」{item.reason}" for item in skipped)
+        notices.append(
+            Notice(
+                "xlsx_sheets_skipped_limit",
+                f"这些工作表超出单表上限，已跳过：{detail}。",
+                {
+                    "sheets": [
+                        {"name": item.name, "reason_code": item.code, "reason_params": item.params} for item in skipped
+                    ]
+                },
+            )
+        )
     if len(labels) > 1:
         if sheet is None and index:
             skipped_names = "、".join(f"「{name}」" for name in labels[:index])
-            notes.append(f"前面的工作表{skipped_names}没有数据，已读取「{chosen}」。")
-        notes.append(f"该文件有 {len(labels)} 个工作表，本次只读取「{chosen}」；其他表不读取。")
-    return LoadedTable(df, notes + header_notes, chosen, labels)
+            notices.append(
+                Notice(
+                    "xlsx_empty_sheets_skipped",
+                    f"前面的工作表{skipped_names}没有数据，已读取「{chosen}」。",
+                    {"sheets": list(labels[:index]), "read": chosen},
+                )
+            )
+        notices.append(
+            Notice(
+                "xlsx_single_sheet",
+                f"该文件有 {len(labels)} 个工作表，本次只读取「{chosen}」；其他表不读取。",
+                {"count": len(labels), "read": chosen},
+            )
+        )
+    notices.extend(header_notes)
+    return LoadedTable(
+        df=df,
+        notes=[item.message for item in notices],
+        sheet_name=chosen,
+        sheet_names=labels,
+        notice_items=tuple(notices),
+    )
 
 
 def _xlsx_header_too_large(sheet: str, header_row: int) -> TableError:
     return TableError(
         f"工作表「{sheet}」里找不到第 {header_row} 行可作表头（这张表可能比这更短）；"
-        "请把「表头在第几行」改小，或换一张有数据的表。"
+        "请把「表头在第几行」改小，或换一张有数据的表。",
+        code="xlsx_header_too_large",
+        params={"sheet": sheet, "header_row": header_row},
     )
-
-
-# ---------------------------------------------------------------- 共用
 
 
 def _restore_value_types(df: pd.DataFrame) -> pd.DataFrame:
@@ -323,7 +409,13 @@ def _normalize_headers(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     「Unnamed: 3」这类名字），这种列没法在下拉框里选，必须给个能叫的名字。
     规则：空白/Unnamed 列 → 「列N」（N 是列序号），重名 → 后面加「_2」「_3」。
     """
-    notes: list[str] = []
+    out, notices = _normalize_headers_detailed(df)
+    return out, [item.message for item in notices]
+
+
+def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[Notice]]:
+    """同 ``_normalize_headers``，但返回带稳定 code/params 的 ``Notice`` 列表。"""
+    notices: list[Notice] = []
     auto_named: list[str] = []
     seen: set[str] = set()
     columns: list[str] = []
@@ -340,21 +432,32 @@ def _normalize_headers(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
             suffix += 1
         seen.add(text)
         columns.append(text)
+    renamed_pairs = [{"from": str(old), "to": new} for old, new in zip(df.columns, columns) if str(old) != new]
     if auto_named:
-        notes.append(
-            f"表头里有 {len(auto_named)} 个空白列名（合并单元格常见），"
-            f"已自动命名为「{'、'.join(auto_named[:5])}」"
-            + ("等" if len(auto_named) > 5 else "")
-            + "；可以在第 4 步「列重命名」里改名。"
+        notices.append(
+            Notice(
+                "headers_auto_named",
+                f"表头里有 {len(auto_named)} 个空白列名（合并单元格常见），"
+                f"已自动命名为「{'、'.join(auto_named[:5])}」"
+                + ("等" if len(auto_named) > 5 else "")
+                + "；可以在第 4 步「列重命名」里改名。",
+                {"count": len(auto_named), "names": auto_named, "renamed": renamed_pairs},
+            )
         )
     renamed = [str(old) for old, new in zip(df.columns, columns) if str(old) != new]
     if renamed and not auto_named:
-        notes.append("有重复的列名，已自动加序号区分（如「金额_2」）；需要的话可在「列重命名」里改。")
+        notices.append(
+            Notice(
+                "headers_deduplicated",
+                "有重复的列名，已自动加序号区分（如「金额_2」）；需要的话可在「列重命名」里改。",
+                {"renamed": renamed_pairs},
+            )
+        )
     if columns == [str(column) for column in df.columns]:
-        return df, notes
+        return df, notices
     out = df.copy()
     out.columns = columns
-    return out, notes
+    return out, notices
 
 
 def _blank_to_na(df: pd.DataFrame) -> pd.DataFrame:
@@ -369,8 +472,8 @@ def _blank_to_na(df: pd.DataFrame) -> pd.DataFrame:
 def _require_data(df: pd.DataFrame, source: str, limits: Limits | None = None) -> pd.DataFrame:
     rows, cols = df.shape
     if cols == 0:
-        raise TableError(f"{source}里没有可用的列。")
+        raise TableError(f"{source}里没有可用的列。", code="no_columns")
     if rows == 0:
-        raise TableError(f"{source}里没有数据行（只有表头，或内容为空）。")
+        raise TableError(f"{source}里没有数据行（只有表头，或内容为空）。", code="no_data_rows")
     check_shape_limits(rows, cols, source, limits=limits)
     return df

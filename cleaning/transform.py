@@ -19,6 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .errors import Deadline, TableError
+from .notices import Notice
 from .rules import CleanReport, clean_report
 
 # 合法的千分位写法：只去掉这种逗号，避免把 "1,2" 误当成 12
@@ -67,7 +68,9 @@ def _safe_pow(base: object, exp: object) -> object:
         if exp * (abs(base).bit_length() - 1) > _MAX_POW_BITS:
             raise TableError(
                 f"计算表达式里的 {base}**{exp} 结果太大（超过 {_MAX_POW_BITS} 位整数），"
-                "已停止计算以免卡死；请改成实际需要的算式（例如用列名参与计算）。"
+                "已停止计算以免卡死；请改成实际需要的算式（例如用列名参与计算）。",
+                code="computed_power_overflow",
+                params={"base": base, "exp": exp, "max_bits": _MAX_POW_BITS},
             )
     return cast(_SupportsPow, base) ** exp
 
@@ -88,7 +91,9 @@ def _safe_round(value: object, ndigits: int = 0) -> object:
     if isinstance(ndigits, int) and abs(ndigits) > _MAX_ROUND_DIGITS:
         raise TableError(
             f"round() 的保留位数 {ndigits} 太大（支持 -{_MAX_ROUND_DIGITS}~{_MAX_ROUND_DIGITS}），"
-            "请改成实际需要的位数，例如 round(金额, 2)。"
+            "请改成实际需要的位数，例如 round(金额, 2)。",
+            code="computed_round_digits",
+            params={"ndigits": ndigits, "max_digits": _MAX_ROUND_DIGITS},
         )
     return round(cast(_SupportsRound, value), ndigits)
 
@@ -136,10 +141,18 @@ def parse_pairs(text: str, example: str = "旧列名=新列名") -> tuple[tuple[
         if not line or line.startswith("#"):
             continue
         if "=" not in line:
-            raise TableError(f"第 {lineno} 行「{line}」缺少等号，格式应为「{example}」。")
+            raise TableError(
+                f"第 {lineno} 行「{line}」缺少等号，格式应为「{example}」。",
+                code="parse_pairs_missing_equals",
+                params={"line": lineno, "text": line, "example": example},
+            )
         old, new = (part.strip() for part in line.split("=", 1))
         if not old or not new:
-            raise TableError(f"第 {lineno} 行等号两边有空的，格式应为「{example}」。")
+            raise TableError(
+                f"第 {lineno} 行等号两边有空的，格式应为「{example}」。",
+                code="parse_pairs_empty_side",
+                params={"line": lineno, "text": line, "example": example},
+            )
         pairs.append((old, new))
     return tuple(pairs)
 
@@ -253,8 +266,12 @@ def convert_to_date(series: pd.Series) -> tuple[pd.Series, int]:
     return out, failed_count
 
 
+def _example_values(series: pd.Series, mask: pd.Series, limit: int = 2) -> list[str]:
+    return [str(value) for value in series[mask].head(limit).tolist()]
+
+
 def _examples(series: pd.Series, mask: pd.Series, limit: int = 3) -> str:
-    values = [str(value) for value in series[mask].head(limit).tolist()]
+    values = _example_values(series, mask, limit)
     return "、".join(f"「{value}」" for value in values)
 
 
@@ -274,14 +291,21 @@ def _numeric_column(series: pd.Series, name: str) -> pd.Series:
         return series.astype("float64")
     if _is_text_column(series):
         return numeric_series(series).astype("float64")
-    raise TableError(f"列「{name}」不是数字（可能是日期或布尔值），不能参与计算。")
+    raise TableError(
+        f"列「{name}」不是数字（可能是日期或布尔值），不能参与计算。",
+        code="computed_non_numeric_column",
+        params={"name": name},
+    )
 
 
 def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> object:
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return node.value
-        raise TableError("计算表达式里只能用数字，不能用文字或其他常量；请只写列名、数字和四则运算。")
+        raise TableError(
+            "计算表达式里只能用数字，不能用文字或其他常量；请只写列名、数字和四则运算。",
+            code="computed_invalid_constant",
+        )
     if isinstance(node, ast.Name):
         name = aliases.get(node.id, node.id)
         if name not in df.columns:
@@ -289,13 +313,18 @@ def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> obje
             raise TableError(
                 f"表达式里的「{name}」不是当前的列名。"
                 f"可用的列有：{options}{'…' if len(df.columns) > 8 else ''}"
-                "；列名里有空格或括号时，用方括号包起来，例如 [单价（元）]*数量。"
+                "；列名里有空格或括号时，用方括号包起来，例如 [单价（元）]*数量。",
+                code="computed_unknown_column",
+                params={"name": name},
             )
         return _numeric_column(df[name], name)
     if isinstance(node, ast.BinOp):
         func = _ALLOWED_BINOPS.get(type(node.op))
         if func is None:
-            raise TableError("计算表达式只支持 + - * / // % ** 这几种运算，不支持位运算、比较或字符串拼接。")
+            raise TableError(
+                "计算表达式只支持 + - * / // % ** 这几种运算，不支持位运算、比较或字符串拼接。",
+                code="computed_unsupported_operator",
+            )
         return func(_eval_node(node.left, df, aliases), _eval_node(node.right, df, aliases))
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
         value = _eval_node(node.operand, df, aliases)
@@ -303,14 +332,19 @@ def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> obje
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name) or node.func.id not in _ALLOWED_FUNCS:
             raise TableError(
-                "计算表达式里只支持 round() 和 abs() 两个函数；其他函数、属性访问（点号）和下标都不允许执行。"
+                "计算表达式里只支持 round() 和 abs() 两个函数；其他函数、属性访问（点号）和下标都不允许执行。",
+                code="computed_unsupported_function",
             )
         if node.keywords:
-            raise TableError("计算表达式里的函数不支持关键字参数，例如 round(金额, 2) 这样写。")
+            raise TableError(
+                "计算表达式里的函数不支持关键字参数，例如 round(金额, 2) 这样写。",
+                code="computed_keyword_args",
+            )
         return _ALLOWED_FUNCS[node.func.id](*[_eval_node(arg, df, aliases) for arg in node.args])
     raise TableError(
         "计算表达式里有不支持的写法；只允许列名、数字、+ - * / // % ** 和 round()/abs()，"
-        "不能写代码、函数定义或访问属性。"
+        "不能写代码、函数定义或访问属性。",
+        code="computed_unsupported_syntax",
     )
 
 
@@ -323,9 +357,16 @@ def safe_eval(expr: str, df: pd.DataFrame) -> pd.Series:
     """
     text = (expr or "").strip()
     if not text:
-        raise TableError("计算表达式是空的，请写成例如「金额=单价*数量」。")
+        raise TableError(
+            "计算表达式是空的，请写成例如「金额=单价*数量」。",
+            code="computed_empty_expression",
+        )
     if len(text) > _MAX_EXPRESSION_CHARS:
-        raise TableError(f"计算表达式太长（超过 {_MAX_EXPRESSION_CHARS} 个字符），请拆成多列计算。")
+        raise TableError(
+            f"计算表达式太长（超过 {_MAX_EXPRESSION_CHARS} 个字符），请拆成多列计算。",
+            code="computed_expression_too_long",
+            params={"max_chars": _MAX_EXPRESSION_CHARS, "length": len(text)},
+        )
     # [列名] /【列名】先换成安全的占位符，这样带空格、括号的列名也能参与计算
     aliases: dict[str, str] = {}
 
@@ -346,7 +387,9 @@ def safe_eval(expr: str, df: pd.DataFrame) -> pd.Series:
     if tree is None:
         raise TableError(
             f"计算表达式「{text}」语法有误，请检查括号、运算符和列名；"
-            "列名里有空格或括号时，用方括号包起来，例如 [单价（元）]*数量。"
+            "列名里有空格或括号时，用方括号包起来，例如 [单价（元）]*数量。",
+            code="computed_syntax_error",
+            params={"expression": text},
         )
     value = _eval_node(tree.body, df, aliases)
     if isinstance(value, pd.Series):
@@ -354,7 +397,14 @@ def safe_eval(expr: str, df: pd.DataFrame) -> pd.Series:
     return pd.Series(value, index=df.index)
 
 
-def _finalize_computed_column(df: pd.DataFrame, name: str, result: pd.Series, notes: list[str]) -> pd.DataFrame:
+def _finalize_computed_column(
+    df: pd.DataFrame,
+    name: str,
+    result: pd.Series,
+    notes: list[str],
+    *,
+    notices: list[Notice] | None = None,
+) -> pd.DataFrame:
     """把算出来的结果整理成一列：无穷大留空并提示，整数结果收回整数显示。
 
     抽成共享函数是为了让 pandas 与 Polars 引擎走同一套收尾逻辑：两边都只负责
@@ -363,7 +413,10 @@ def _finalize_computed_column(df: pd.DataFrame, name: str, result: pd.Series, no
     infinities = int((result == float("inf")).sum() + (result == float("-inf")).sum())
     if infinities:
         result = result.replace([float("inf"), float("-inf")], pd.NA)
-        notes.append(f"计算列「{name}」有 {infinities} 个单元格的结果是无穷大（除以 0 或数字太大），已留空。")
+        message = f"计算列「{name}」有 {infinities} 个单元格的结果是无穷大（除以 0 或数字太大），已留空。"
+        notes.append(message)
+        if notices is not None:
+            notices.append(Notice("computed_infinite_values", message, {"name": name, "count": infinities}))
     result = _tidy_numbers(result)  # 4.0 → 4：浮点算完把整数值显示回整数
     out = df.copy()
     out[name] = result
@@ -372,34 +425,87 @@ def _finalize_computed_column(df: pd.DataFrame, name: str, result: pd.Series, no
 
 def add_computed_column(df: pd.DataFrame, name: str, expr: str, notes: list[str]) -> pd.DataFrame:
     """加一列计算结果；算不出来就记一条说明并跳过这一列，不影响其他列。"""
+    notices: list[Notice] = []
+    out = _add_computed_column_detailed(df, name, expr, notices)
+    notes.extend(item.message for item in notices)
+    return out
+
+
+def _add_computed_column_detailed(df: pd.DataFrame, name: str, expr: str, notices: list[Notice]) -> pd.DataFrame:
     if not name:
-        notes.append(f"计算列里有空列名，已跳过（表达式「{expr}」）。")
+        notices.append(
+            Notice(
+                "computed_skipped_empty_name",
+                f"计算列里有空列名，已跳过（表达式「{expr}」）。",
+                {"expression": expr},
+            )
+        )
         return df
     if name in df.columns:
-        notes.append(f"计算列「{name}」和已有列重名，已跳过；请换个列名。")
+        notices.append(
+            Notice(
+                "computed_skipped_duplicate_name",
+                f"计算列「{name}」和已有列重名，已跳过；请换个列名。",
+                {"name": name},
+            )
+        )
         return df
     try:
         result = safe_eval(expr, df)
     except TableError as exc:
-        notes.append(f"计算列「{name}」没有生成：{exc}")
+        notices.append(
+            Notice(
+                "computed_failed",
+                f"计算列「{name}」没有生成：{exc}",
+                {
+                    "name": name,
+                    "expression": expr,
+                    "error_code": exc.code,
+                    "error_params": dict(exc.params),
+                },
+            )
+        )
         return df
     except Exception as exc:  # 除以 0、文本参与乘法等
-        notes.append(f"计算列「{name}」没有生成：表达式「{expr}」算不出来（{exc}）；请确认参与计算的列都是数字。")
+        notices.append(
+            Notice(
+                "computed_failed",
+                f"计算列「{name}」没有生成：表达式「{expr}」算不出来（{exc}）；请确认参与计算的列都是数字。",
+                {
+                    "name": name,
+                    "expression": expr,
+                    "error_code": "computed_evaluation_error",
+                    "error_params": {},
+                },
+            )
+        )
         return df
-    return _finalize_computed_column(df, name, result, notes)
+    return _finalize_computed_column(df, name, result, [], notices=notices)
 
 
 # ---------------------------------------------------------------- 一起应用
 
 
-def _conversion_failures(series: pd.Series, label: str, failed: int, hint: str) -> str:
-    """转换失败时的提示：给出个数和最多两个原文样例，用户知道该改哪一格。"""
-    sample = _examples(series, series.map(lambda value: isinstance(value, str)), 2)
-    return (
+def _conversion_notice(series: pd.Series, label: str, failed: int, hint: str, target: str) -> Notice:
+    """转换失败的结构化提示：中文原文不变，附带英文渲染所需的目标类型、数量与样例。"""
+    values = _example_values(series, series.map(lambda value: isinstance(value, str)), 2)
+    sample = "、".join(f"「{value}」" for value in values)
+    message = (
         f"「{series.name}」{label}时有 {failed} 个单元格没转成功，已保留原文"
         + (f"（例如{sample}）" if sample else "")
         + hint
     )
+    return Notice(
+        "conversion_failed",
+        message,
+        {"column": str(series.name), "target": target, "failed": failed, "examples": values},
+    )
+
+
+def _conversion_failures(series: pd.Series, label: str, failed: int, hint: str) -> str:
+    """转换失败时的提示：给出个数和最多两个原文样例，用户知道该改哪一格。"""
+    target = "number" if label == "转数字" else "date" if label == "转日期" else "value"
+    return _conversion_notice(series, label, failed, hint, target).message
 
 
 def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, list[str]]:
@@ -408,9 +514,14 @@ def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, li
     顺序：删列 → 类型转换（用**原列名**）→ 重命名 → 计算列（用**新列名**）→ 列顺序（新列名）。
     这样界面上「要转换的列」下拉框列出的就是原列名，不会因为刚改过名而对不上。
     """
+    out, notices = _apply_transforms_detailed(df, ops)
+    return out, [item.message for item in notices]
+
+
+def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, list[Notice]]:
     if ops.is_empty():
         return df, []
-    notes: list[str] = []
+    notices: list[Notice] = []
     out = df
 
     # 1. 删列（原列名）
@@ -420,32 +531,53 @@ def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, li
         if existing:
             out = out.drop(columns=existing)
         if missing:
-            notes.append(f"要删除的列不存在，已忽略：{'、'.join(missing)}。")
+            notices.append(
+                Notice(
+                    "column_missing_drop",
+                    f"要删除的列不存在，已忽略：{'、'.join(missing)}。",
+                    {"columns": missing},
+                )
+            )
 
     # 2. 类型转换（原列名；失败的位置保留原文并提示）
     for column in ops.to_number:
         if column not in out.columns:
-            notes.append(f"要转数字的列「{column}」不存在，已忽略。")
+            notices.append(
+                Notice(
+                    "column_missing_to_number",
+                    f"要转数字的列「{column}」不存在，已忽略。",
+                    {"column": column},
+                )
+            )
             continue
         converted, failed = convert_to_number(out[column])
         out = out.copy()
         out[column] = converted
         if failed:
-            notes.append(_conversion_failures(out[column], "转数字", failed, "；需要的话请手工修正这些格子。"))
+            notices.append(
+                _conversion_notice(out[column], "转数字", failed, "；需要的话请手工修正这些格子。", "number")
+            )
     for column in ops.to_date:
         if column not in out.columns:
-            notes.append(f"要转日期的列「{column}」不存在，已忽略。")
+            notices.append(
+                Notice(
+                    "column_missing_to_date",
+                    f"要转日期的列「{column}」不存在，已忽略。",
+                    {"column": column},
+                )
+            )
             continue
         converted, failed = convert_to_date(out[column])
         out = out.copy()
         out[column] = converted
         if failed:
-            notes.append(
-                _conversion_failures(
+            notices.append(
+                _conversion_notice(
                     out[column],
                     "转日期",
                     failed,
                     "；常见写法如 2024-05-01、2024/5/1。",
+                    "date",
                 )
             )
 
@@ -454,10 +586,22 @@ def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, li
         mapping: dict[str, str] = {}
         for old, new in ops.rename:
             if old not in out.columns:
-                notes.append(f"要重命名的列「{old}」不存在，已忽略。")
+                notices.append(
+                    Notice(
+                        "column_missing_rename",
+                        f"要重命名的列「{old}」不存在，已忽略。",
+                        {"column": old},
+                    )
+                )
                 continue
             if new in out.columns and new != old:
-                notes.append(f"列名「{new}」已经存在，没有把「{old}」改成它。")
+                notices.append(
+                    Notice(
+                        "rename_conflict",
+                        f"列名「{new}」已经存在，没有把「{old}」改成它。",
+                        {"old": old, "new": new},
+                    )
+                )
                 continue
             mapping[old] = new
         if mapping:
@@ -465,7 +609,7 @@ def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, li
 
     # 4. 计算列（用重命名后的列名）
     for name, expr in ops.computed:
-        out = add_computed_column(out, name, expr, notes)
+        out = _add_computed_column_detailed(out, name, expr, notices)
 
     # 5. 列顺序：点名的列在前（保持用户给的顺序），其余按原顺序跟在后面
     if ops.order:
@@ -475,8 +619,14 @@ def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, li
             rest = [column for column in out.columns if column not in wanted]
             out = out[wanted + rest]
         if missing:
-            notes.append(f"要调整顺序的列不存在，已忽略：{'、'.join(missing)}。")
-    return out, notes
+            notices.append(
+                Notice(
+                    "column_missing_order",
+                    f"要调整顺序的列不存在，已忽略：{'、'.join(missing)}。",
+                    {"columns": missing},
+                )
+            )
+    return out, notices
 
 
 def clean_table(
@@ -517,7 +667,13 @@ def clean_table(
     )
     if options.columns.is_empty():
         return report
-    transformed, notes = apply_transforms(report.df, options.columns)
+    transformed, transform_notices = _apply_transforms_detailed(report.df, options.columns)
     if deadline is not None:
         deadline.check("列变换")
-    return CleanReport(transformed, report.steps, report.removed, tuple(notes))
+    return CleanReport(
+        transformed,
+        report.steps,
+        report.removed,
+        tuple(item.message for item in transform_notices),
+        tuple(report.notice_items) + tuple(transform_notices),
+    )

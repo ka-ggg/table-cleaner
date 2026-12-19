@@ -1,0 +1,69 @@
+# Table Cleaner for Dify
+
+Deterministic, rule-based inspection and cleaning for uploaded CSV and XLSX tables. Table
+Cleaner is a Dify Tool plugin that turns an uploaded file and explicit rules into a cleaned
+file plus an English change report. No credentials, no external API calls, no persistent
+storage, and no LLM-generated code.
+
+## Tools
+
+### `inspect_table`
+
+Inspect an uploaded `.csv` or `.xlsx` file without modifying it. Returns an English Markdown
+report (`text`) and JSON (`json`) with row/column counts, column names, missing cells per
+column, exact duplicate rows, suspicious formats (leading/trailing spaces, formula-like
+values), the worksheet name, and read warnings.
+
+Parameters: `file` (required), `sheet` (XLSX only; empty auto-selects the first non-empty
+sheet), `header_row` (1-based, default `1`).
+
+### `clean_table`
+
+Clean an uploaded `.csv` or `.xlsx` file with explicit rules and return the cleaned file
+(`files` blob), an English report (`text`), and stable JSON (`json`).
+
+Parameters: `file` (required), `sheet`, `header_row`, `drop_duplicates`,
+`dedupe_on_columns`, `drop_missing_in_columns`, `drop_columns`, `to_number_columns`,
+`to_date_columns`, `rename_columns`, `computed_columns`, `order_columns`, `export_format`
+(`auto`/`csv`/`xlsx`), `formula_mode` (`quote`/`zwsp`/`off`), `number_mode` (`text`/`number`).
+Column-list parameters take one column name per line; `rename_columns` takes `old=new` lines;
+`computed_columns` takes `new=expression` lines.
+
+Rules run in a fixed order: exact duplicate rows, deduplicate on columns, drop rows with
+missing values in columns, drop columns, convert numbers, convert dates, rename columns,
+computed columns, column order. Missing columns and failed conversions are reported as
+warnings instead of silently ignored.
+
+Output: CSV (UTF-8 with BOM, formula protection default `quote`) or XLSX. Export file names
+are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_before`,
+`rows_after`, `steps` (stable keys such as `drop_duplicates`, `dedupe_on_columns`,
+`drop_missing_in_columns` with removed counts), `warnings`, `sheet_name`, `export_format`,
+`filename`, `formula_mode`, and up to five `removed_sample` rows.
+
+## Limits and supported scope
+
+File size <= 10 MB; rows <= 100,000; columns <= 1,000; cells <= 1,000,000; XLSX uncompressed
+size <= 100 MB; processing timeout 30 seconds. Files are processed in memory and the plugin
+process memory is declared as 256 MB. Only single-sheet reading is supported per call. Input
+must be `.csv` or `.xlsx`. GBK/GB18030 CSV input is supported; output is UTF-8 BOM CSV or XLSX.
+Full-width digits, percentage/currency conversion, and multi-row merged headers are not
+supported in this version.
+
+## Installation
+
+Install the plugin package in Dify, then add either tool to a workflow or Agent. No provider
+credentials are required. The plugin has no external network or storage permissions.
+
+## Data flow and privacy
+
+Uploaded file -> Dify file storage -> plugin reads the Dify file URL into memory -> pandas /
+openpyxl parsing and cleaning in memory -> exported bytes returned to Dify. The plugin does not
+collect, store, log, or send user data to third parties. See [PRIVACY.md](./PRIVACY.md).
+
+## Source and maintenance
+
+Source code and issues: <https://github.com/ka-ggg/table-cleaner> (plugin sources live in
+`dify-plugin/`). For bug reports or questions, open an issue at
+<https://github.com/ka-ggg/table-cleaner/issues>. The cleaning core remains a single source of
+truth in the root `cleaning/` package; run `python scripts/sync_dify_plugin_core.py` before
+packaging to copy its runtime files into the plugin. This plugin is free to use.

@@ -9,3 +9,4 @@ build/
 dist/
 benchmarks/data/
 benchmarks/out/
+dify-plugin/cleaning/

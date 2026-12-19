@@ -11,7 +11,10 @@
   `cleaning.export` 等内部模块；该约束由 `tests/test_v23_public_api.py` 自动检查。
 - **规则载体**：`CleanOptions` 与 `ColumnOps` 是唯一的规则载体，界面、CLI、API 不各拼一套参数。
 - **错误约定**：用户可见错误统一抛 `TableError`，消息为中文；入口层负责收敛为退出码/HTTP 错误，
-  不把英文堆栈抛给用户。
+  不把英文堆栈抛给用户。`TableError` 新增可选 `code` 与 `params`（稳定错误码与参数，供英文适配层
+  渲染，不解析中文原文）；旧构造方式 `TableError("中文消息")` 保持可用（`code="error"`）。
+- **结构化说明**：`Notice` 提供稳定 `code`、原中文 `message` 与英文渲染参数 `params`；`notes` /
+  `load_notes` 与中文报告保持原样，新增的 `notice_items` / `load_notice_items` 与之一一对应。
 - **版本**：`cleaning.__version__` 为包版本；模板格式版本单独用 `template_version` 表示。
 
 ## 2. 版本与上限
@@ -101,10 +104,11 @@
 
 | 名字 | 用途 |
 | --- | --- |
-| `CleanResult` | 编程式清洗结果：来源文件名、建议输出名、文件字节、前后行数、步骤、说明、报告文本 |
-| `InspectResult` | 只检查结果：行列、列名、空值、重复行、可疑格式、读取说明、报告文本 |
-| `clean_bytes(filename, data, options, ..., engine="pandas")` | 对内存中的文件字节执行一次完整清洗并导出。`engine` 同上，默认 `pandas`；未安装 Polars 时显式请求 `polars` 抛中文 `TableError`，不静默回落 |
-| `inspect_bytes(filename, data, ...)` | 只检查不清洗，返回结构化结果与中文报告 |
+| `CleanResult` | 编程式清洗结果：来源文件名、建议输出名、文件字节、前后行数、步骤、说明、报告文本；新增 `step_items`（稳定 step key + 删行数）、`notice_items`/`load_notice_items`（结构化说明）、`removed_sample`（被删样例，最多 sample 行） |
+| `InspectResult` | 只检查结果：行列、列名、空值、重复行、可疑格式、读取说明、报告文本；新增 `load_notice_items` |
+| `clean_bytes(filename, data, options, ..., engine="pandas", sheet=None, sample=0)` | 对内存中的文件字节执行一次完整清洗并导出。`engine` 同上，默认 `pandas`；未安装 Polars 时显式请求 `polars` 抛中文 `TableError`，不静默回落；`sheet` 只对 XLSX 生效（默认自动选第一张非空表），`sample>0` 时在 `removed_sample` 返回被删样例，默认值保持旧行为 |
+| `inspect_bytes(filename, data, ..., sheet=None)` | 只检查不清洗，返回结构化结果与中文报告；`sheet` 只对 XLSX 生效 |
+| `Notice` / `STEP_KEYS` / `ISSUE_KEYS` | 结构化说明载体、行步骤中文标签到稳定 key 的映射、可疑格式中文标签到稳定 key 的映射 |
 | `render_report(result)` | 把 `CleanResult` / `InspectResult` 渲染成终端/Markdown 可读文本 |
 | `options_from_rules(rules)` | 模板规则字典 → `CleanOptions` |
 

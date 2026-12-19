@@ -1,0 +1,67 @@
+identity:
+  name: inspect_table
+  author: ka-ggg
+  label:
+    en_US: Inspect Table
+    zh_Hans: 检查表格
+description:
+  human:
+    en_US: >-
+      Inspect an uploaded .csv or .xlsx table without modifying it. Returns row/column
+      counts, column names, missing cells per column, exact duplicate rows, suspicious
+      formats (leading/trailing spaces, formula-like values), and read warnings.
+    zh_Hans: >-
+      只读检查上传的 .csv 或 .xlsx 表格，返回行列数、列名、每列空值数、完全重复行数、
+      可疑格式（首尾空格、疑似公式开头）与读取警告。
+  llm: >-
+    Inspect an uploaded .csv or .xlsx table without changing it. Use this before cleaning
+    to understand data quality. Returns an English Markdown report (text) and stable JSON:
+    rows, cols, columns, missing (per-column missing count), duplicate_rows, suspicious
+    (per-column leading_trailing_spaces/formula_like counts), sheet_name, warnings.
+    Limits: file size <= 10 MB, rows <= 100000, columns <= 1000, cells <= 1000000,
+    XLSX uncompressed size <= 100 MB, timeout 30 seconds. Only single-sheet reading is
+    supported; for XLSX leave sheet empty to auto-select the first non-empty sheet.
+parameters:
+  - name: file
+    type: file
+    required: true
+    label:
+      en_US: File
+      zh_Hans: 文件
+    human_description:
+      en_US: Upload a .csv or .xlsx file. Maximum size is 10 MB.
+      zh_Hans: 上传 .csv 或 .xlsx 文件，最大 10 MB。
+    llm_description: The .csv or .xlsx table to inspect.
+    form: llm
+  - name: sheet
+    type: string
+    required: false
+    label:
+      en_US: Worksheet
+      zh_Hans: 工作表
+    human_description:
+      en_US: 'XLSX only: worksheet name to read. Leave empty to auto-select the first non-empty sheet. Must be empty for CSV.'
+      zh_Hans: '仅 XLSX 使用：要读取的工作表名。留空自动选第一张非空表；CSV 请留空。'
+    llm_description: >-
+      Optional. For .xlsx files, the worksheet name to read; leave empty to auto-select the
+      first non-empty sheet. Leave empty for .csv files (passing a sheet for CSV is an error).
+    default: ""
+    form: llm
+  - name: header_row
+    type: number
+    required: false
+    label:
+      en_US: Header Row
+      zh_Hans: 表头行号
+    human_description:
+      en_US: Row number of the header (1-based). Default is 1.
+      zh_Hans: 表头所在行号（从 1 开始），默认 1。
+    llm_description: >-
+      Optional 1-based row number that contains the column headers. Defaults to 1. Must be
+      an integer >= 1.
+    default: 1
+    min: 1
+    form: llm
+extra:
+  python:
+    source: tools/inspect_table.py

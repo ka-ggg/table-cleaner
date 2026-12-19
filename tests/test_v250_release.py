@@ -38,7 +38,7 @@ def test_version_is_consistent_in_four_places() -> None:
     assert latest is not None, "CHANGELOG 缺少「## [x.y.z] — 日期」格式的版本条目"
     assert latest.group(1) == version
 
-    assert f"当前版本：v{version}" in readme
+    assert f"![version](https://img.shields.io/badge/v{version}-" in readme
     assert f"## v{version} 的改动（当前版本）" in readme
 
 

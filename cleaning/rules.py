@@ -15,6 +15,7 @@ import pandas as pd
 
 from .errors import Deadline
 from .limits import CHUNK_ROWS, CHUNK_THRESHOLD_ROWS
+from .notices import STEP_KEYS, Notice
 
 DUPLICATE_RULE = "所有列的值都完全相同的行才算重复行，清洗时保留第一次出现的那一行。"
 MISSING_RULE = (
@@ -56,6 +57,12 @@ class CleanReport(NamedTuple):
     steps: dict[str, int]  # 已执行的每一步删掉多少行（按执行顺序）
     removed: pd.DataFrame  # 被删掉的行样例（含「删除原因」列，最多 sample 行）
     notes: tuple[str, ...] = ()  # 列变换等步骤的说明（v2.0.0）
+    notice_items: tuple[Notice, ...] = ()  # 结构化警告（含行规则里缺失列等）
+
+    @property
+    def step_items(self) -> tuple[tuple[str, int], ...]:
+        """把中文 step 标签映射成稳定 key（保持原执行顺序）。"""
+        return tuple((STEP_KEYS.get(label, label), removed) for label, removed in self.steps.items())
 
 
 # ---------------------------------------------------------------- 检查
@@ -221,6 +228,26 @@ def clean_report(
     chunk_rows 显式传入时强制分块（测试用小块验证分块结果与整表一致）。
     """
     out = df.reset_index(drop=True)  # 原始行号唯一，后面用它定位被删掉的行
+    all_columns = set(out.columns)
+    notice_items: list[Notice] = []
+    missing_dedupe = [col for col in (dedupe_on or []) if col not in all_columns]
+    if missing_dedupe:
+        notice_items.append(
+            Notice(
+                "column_missing_dedupe",
+                f"要按列去重的列不存在，已忽略：{'、'.join(missing_dedupe)}。",
+                {"columns": missing_dedupe},
+            )
+        )
+    missing_drop = [col for col in (drop_missing_in or []) if col not in all_columns]
+    if missing_drop:
+        notice_items.append(
+            Notice(
+                "column_missing_drop_missing",
+                f"要删除空值行的列不存在，已忽略：{'、'.join(missing_drop)}。",
+                {"columns": missing_drop},
+            )
+        )
     steps: dict[str, int] = {}
     samples: list[pd.DataFrame] = []
     left = sample
@@ -260,7 +287,7 @@ def clean_report(
         progress(len(out), len(out))
 
     removed = pd.concat(samples) if samples else df.head(0).assign(删除原因="")
-    return CleanReport(out.reset_index(drop=True), steps, removed)
+    return CleanReport(out.reset_index(drop=True), steps, removed, notice_items=tuple(notice_items))
 
 
 # ---------------------------------------------------------------- 公式判断

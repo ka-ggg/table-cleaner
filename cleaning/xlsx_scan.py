@@ -11,6 +11,7 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from io import BytesIO
+from typing import NamedTuple
 
 from .errors import TableError
 from .limits import Limits, check_shape_limits, current_limits, raise_shape_limit
@@ -25,6 +26,15 @@ _MERGE_RE = re.compile(rb'<mergeCell\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"')
 _STREAM_CHUNK = 1 << 16
 _MERGE_TAIL = 128  # 合并单元格标签不会超过这个长度，够跨块匹配
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+
+class SkippedSheet(NamedTuple):
+    """被跳过的超限工作表：名称、中文原因与结构化错误 code/params。"""
+
+    name: str
+    reason: str
+    code: str
+    params: dict[str, object]
 
 
 def _col_to_number(letters: str) -> int:
@@ -42,13 +52,23 @@ def check_xlsx_uncompressed_size(data: bytes, limits: Limits | None = None) -> N
         with zipfile.ZipFile(BytesIO(data)) as archive:
             total = sum(entry.file_size for entry in archive.infolist())
     except (zipfile.BadZipFile, OSError) as exc:
-        raise TableError("XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。") from exc
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
     if total > lim.max_xlsx_uncompressed_bytes:
         total_mb = total / 1024 / 1024
         limit_mb = lim.max_xlsx_uncompressed_mb
         raise TableError(
             f"XLSX 解压后约 {total_mb:.0f} MB，超过上限 {limit_mb} MB；"
-            "请拆分后再上传，也可以用环境变量 TABLE_CLEANER_MAX_XLSX_MB 调大上限。"
+            "请拆分后再上传，也可以用环境变量 TABLE_CLEANER_MAX_XLSX_MB 调大上限。",
+            code="xlsx_uncompressed_too_large",
+            params={
+                "total_bytes": total,
+                "limit_bytes": lim.max_xlsx_uncompressed_bytes,
+                "total_mb": total_mb,
+                "limit_mb": limit_mb,
+            },
         )
 
 
@@ -200,22 +220,13 @@ def limit_reason(exc: TableError) -> str:
     return text
 
 
-def pick_xlsx_sheet(
+def _pick_xlsx_sheet_structured(
     data: bytes,
     sheet: str | None = None,
     limits: Limits | None = None,
     header_rows: int = 1,
-) -> tuple[tuple[str, ...], tuple[str, ...], int, tuple[tuple[str, str], ...]]:
-    """流式扫工作表，挑出起始解析位置，并只对它做行列/单元格上限检查。
-
-    返回（全部工作表名, 各表路径, 起始序号, 被跳过的表及原因）。策略：
-    - 给了 sheet：只扫这一张，名字不存在直接报错（提示里列出可选表名），超限照实拒；
-    - 没给 sheet：按工作簿顺序扫，遇到第一张有行标签且没超限的表就作为起点，**后面的表不再扫**；
-      超限的表**跳过而不是让整份文件打不开**——用户没法选表时，这是唯一的出路；
-    - 跳过哪些表会写进 notes，用户看得到；全都超限才报错，并列出每张表的原因。
-    - header_rows 是用户选的「表头在第几行」：表头以上都不算数据，所以一张表
-      至少要 header_rows + 1 个行标签才算有数据。
-    """
+) -> tuple[tuple[str, ...], tuple[str, ...], int, tuple[SkippedSheet, ...]]:
+    """同 ``pick_xlsx_sheet``，但被跳过的工作表带结构化错误 code/params。"""
     lim = limits or current_limits()
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
@@ -233,32 +244,67 @@ def pick_xlsx_sheet(
             total = len(parts)
             if sheet is not None:
                 if sheet not in labels:
-                    raise TableError(f"工作簿里没有名为「{sheet}」的工作表，可选：{'、'.join(labels)}。")
+                    raise TableError(
+                        f"工作簿里没有名为「{sheet}」的工作表，可选：{'、'.join(labels)}。",
+                        code="sheet_not_found",
+                        params={"sheet": sheet, "available": list(labels)},
+                    )
                 targets: range | list[int] = [labels.index(sheet)]
             else:
                 targets = range(total)
-            skipped: list[tuple[str, str]] = []
+            skipped: list[SkippedSheet] = []
             for index in targets:
                 try:
                     rows, _ = scan_part(archive, parts[index], labels[index], total, lim, header_rows)
                 except TableError as exc:
                     if sheet is not None:
                         raise  # 用户点名要的表，超限必须照实报错
-                    skipped.append((labels[index], limit_reason(exc)))
+                    skipped.append(SkippedSheet(labels[index], limit_reason(exc), exc.code, dict(exc.params)))
                     continue
                 # 指定的表即使为空也选它，让 _require_data 报空表
                 if rows > header_rows or sheet is not None:
                     return labels, tuple(parts), index, tuple(skipped)
             if skipped:
-                detail = "；".join(f"「{label}」{reason}" for label, reason in skipped)
+                detail = "；".join(f"「{item.name}」{item.reason}" for item in skipped)
                 raise TableError(
-                    f"这个文件的每张工作表都超过了单表上限：{detail}。请拆分文件，或先用 Excel 删掉用不到的表再上传。"
+                    f"这个文件的每张工作表都超过了单表上限：{detail}。请拆分文件，或先用 Excel 删掉用不到的表再上传。",
+                    code="all_sheets_over_limit",
+                    params={
+                        "sheets": [
+                            {"name": item.name, "reason_code": item.code, "reason_params": item.params}
+                            for item in skipped
+                        ]
+                    },
                 )
             hint = (
                 f"当前「表头在第几行」是第 {header_rows} 行，如果表头没这么靠下，把它调小再试。"
                 if header_rows > 1
                 else ""
             )
-            raise TableError("工作簿里没有数据行（所有工作表都为空，或只有表头）。" + hint)
+            raise TableError(
+                "工作簿里没有数据行（所有工作表都为空，或只有表头）。" + hint,
+                code="xlsx_all_sheets_empty",
+                params={"header_row": header_rows},
+            )
     except zipfile.BadZipFile:
         return (), (), 0, ()  # 损坏文件交给后面的解析报「无法打开」
+
+
+def pick_xlsx_sheet(
+    data: bytes,
+    sheet: str | None = None,
+    limits: Limits | None = None,
+    header_rows: int = 1,
+) -> tuple[tuple[str, ...], tuple[str, ...], int, tuple[tuple[str, str], ...]]:
+    """流式扫工作表，挑出起始解析位置，并只对它做行列/单元格上限检查。
+
+    返回（全部工作表名, 各表路径, 起始序号, 被跳过的表及原因）。策略：
+    - 给了 sheet：只扫这一张，名字不存在直接报错（提示里列出可选表名），超限照实拒；
+    - 没给 sheet：按工作簿顺序扫，遇到第一张有行标签且没超限的表就作为起点，**后面的表不再扫**；
+      超限的表**跳过而不是让整份文件打不开**——用户没法选表时，这是唯一的出路；
+    - 跳过哪些表会写进 notes，用户看得到；全都超限才报错，并列出每张表的原因。
+    - header_rows 是用户选的「表头在第几行」：表头以上都不算数据，所以一张表
+      至少要 header_rows + 1 个行标签才算有数据。
+    """
+    labels, parts, index, skipped = _pick_xlsx_sheet_structured(data, sheet, limits, header_rows)
+    return labels, parts, index, tuple((item.name, item.reason) for item in skipped)

@@ -13,3 +13,6 @@ jsonschema>=4,<5
 # Polars 双引擎对齐测试（v2.4.0 W2/W3）：开发/测试环境必须装，避免测试被静默跳过；
 # 默认运行安装不带它，见 pyproject 的 [project.optional-dependencies] polars。
 polars>=1,<2
+
+# Dify 插件 SDK 要求 Python >=3.12（Dify 运行时也是 3.12）；3.12 环境另装
+# dify-plugin/requirements.txt 后跑插件适配层单测，3.11 下该测试模块显式跳过。

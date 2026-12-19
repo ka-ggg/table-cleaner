@@ -47,7 +47,11 @@ def _normalize_mode(mode: bool | str | None) -> str:
     text = str(mode).strip().lower()
     if text in FORMULA_MODES:
         return text
-    raise TableError(f"导出防护模式「{mode}」不认识；可选：quote（单引号）、zwsp（零宽空格）、off（关闭）。")
+    raise TableError(
+        f"导出防护模式「{mode}」不认识；可选：quote（单引号）、zwsp（零宽空格）、off（关闭）。",
+        code="invalid_formula_mode",
+        params={"mode": str(mode)},
+    )
 
 
 def _shield_cell(value: object, mode: str) -> object:
@@ -129,10 +133,21 @@ def to_xlsx_bytes(df: pd.DataFrame, number_mode: str = "text") -> bytes:
     """
     mode = str(number_mode or "text").strip().lower()
     if mode not in NUMBER_MODES:
-        raise TableError(f"编号导出模式「{number_mode}」不认识；可选：text（强制文本）、number（尝试转数字）。")
+        raise TableError(
+            f"编号导出模式「{number_mode}」不认识；可选：text（强制文本）、number（尝试转数字）。",
+            code="invalid_number_mode",
+            params={"mode": str(number_mode)},
+        )
     if len(df) > EXCEL_MAX_ROWS - 1 or df.shape[1] > EXCEL_MAX_COLS:
         raise TableError(
-            f"数据超出了 Excel 的上限（{EXCEL_MAX_ROWS} 行 / {EXCEL_MAX_COLS} 列，含表头），请改用 CSV 下载。"
+            f"数据超出了 Excel 的上限（{EXCEL_MAX_ROWS} 行 / {EXCEL_MAX_COLS} 列，含表头），请改用 CSV 下载。",
+            code="excel_export_limit",
+            params={
+                "rows": len(df),
+                "cols": df.shape[1],
+                "max_rows": EXCEL_MAX_ROWS,
+                "max_cols": EXCEL_MAX_COLS,
+            },
         )
     out = numbers_where_possible(df) if mode == "number" else df
     buffer = BytesIO()
@@ -197,7 +212,7 @@ def entry_name(original: str, ext: str, sheet: str | None = None) -> str:
 def build_zip(files: Sequence[tuple[str, bytes]]) -> bytes:
     """把若干（文件名, 内容）打成一个 ZIP；重名自动加序号。"""
     if not files:
-        raise TableError("没有可打包的文件。")
+        raise TableError("没有可打包的文件。", code="empty_zip")
     names = unique_names([name for name, _ in files])
     buffer = BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:

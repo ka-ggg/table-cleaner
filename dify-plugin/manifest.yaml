@@ -1,0 +1,54 @@
+version: 0.1.0
+type: plugin
+# Provisional identity for M1 local validation; final author/contact are confirmed with the owner before M4.
+author: ka-ggg
+name: table_cleaner
+label:
+  en_US: Table Cleaner
+  zh_Hans: 表格清洗
+description:
+  en_US: >-
+    Deterministic, rule-based inspection and cleaning for uploaded CSV and XLSX tables.
+    Inspect data quality or apply explicit rules (deduplicate, drop rows or columns, rename,
+    reorder, convert numbers and dates, and add safe computed columns), then get a cleaned
+    file plus an English change report. All processing happens in memory: no external API
+    calls, no persistent storage, and no LLM-generated code.
+  zh_Hans: >-
+    对上传的 CSV/XLSX 表格做基于显式规则的确定性检查与清洗：检查数据质量，或按规则去重、
+    删行删列、改名、排序、转换数字与日期、添加安全计算列，返回清洗后的文件与英文变更报告。
+    全程在内存中处理，不调用外部服务、不持久化数据、不执行 LLM 生成的代码。
+icon: icon.svg
+tags:
+  - productivity
+  - business
+resource:
+  memory: 268435456
+  permission:
+    tool:
+      enabled: true
+    model:
+      enabled: false
+    node:
+      enabled: false
+    endpoint:
+      enabled: false
+    app:
+      enabled: false
+    storage:
+      enabled: false
+plugins:
+  tools:
+    - provider/table_cleaner.yaml
+meta:
+  version: 0.0.1
+  arch:
+    - amd64
+    - arm64
+  runner:
+    language: python
+    version: "3.12"
+    entrypoint: main
+created_at: "2026-12-19T00:00:00Z"
+privacy: PRIVACY.md
+repo: https://github.com/ka-ggg/table-cleaner
+contact: https://github.com/ka-ggg/table-cleaner/issues

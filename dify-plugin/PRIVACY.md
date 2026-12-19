@@ -1,0 +1,31 @@
+# Privacy Policy — Table Cleaner
+
+Table Cleaner does not collect, store, log, or transmit any user data to the plugin author or
+to any third party.
+
+- **No data collection:** The plugin has no analytics, telemetry, tracking, or error reporting.
+- **In-memory processing only:** Uploaded CSV/XLSX bytes are read through the Dify platform file
+  URL into plugin memory, parsed with pandas/openpyxl, cleaned, and exported back to Dify as a
+  file. The plugin does not write data to local disk and does not use persistent storage or a
+  key-value store.
+- **No external requests:** The plugin makes no outbound requests to third-party services. The
+  only network access is retrieving the uploaded file from the Dify platform, which is part of
+  normal Dify file handling. The plugin does not declare or use external domains.
+- **No LLM calls:** The plugin does not call any language model and does not generate or execute
+  arbitrary code. Computed columns are evaluated with a fixed arithmetic AST whitelist
+  (numbers, column names, `+ - * / // % **`, parentheses, `round()`, `abs()`).
+- **No content logging:** Row and cell contents are not logged. Errors contain only an English
+  message describing the problem.
+- **Dify platform behavior:** Dify itself stores and manages uploaded and returned files
+  according to the platform's own configuration and policies. The plugin does not keep copies
+  after a call completes.
+- **CSV formula protection:** Exported CSV files enable formula-injection protection by default
+  (`quote` mode), and XLSX cells beginning with formula characters are written as text. Users can
+  change the CSV mode explicitly; disabling it is their own choice.
+- **Limits:** To protect the managed runtime, processing is bounded: files up to 10 MB, tables
+  up to 100,000 rows, 1,000 columns, and 1,000,000 cells, XLSX uncompressed size up to 100 MB,
+  and a 30-second processing timeout. Exceeding a limit returns an English error and no partial
+  output file.
+
+If you have questions about this policy, open an issue at
+<https://github.com/ka-ggg/table-cleaner/issues>.

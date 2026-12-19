@@ -3,6 +3,26 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本号规则：修 bug 升末位（2.0.0 → 2.0.1），加功能升中位，不兼容改动升首位。
 
+## [Unreleased] — M1 Dify 插件
+
+### 新增
+
+- **Dify 插件骨架（`dify-plugin/`）**：Tool 插件 `table_cleaner`，提供 `inspect_table` 与
+  `clean_table` 两个工具；英文主文案、`PRIVACY.md`、`readme/README_zh_Hans.md`、`_assets/icon.svg`；
+  运行依赖仅 `dify_plugin`、`pandas`、`openpyxl`。Phase M1 本地验证，不提交 Marketplace。
+- **核心最小向后兼容扩展**：
+  - `clean_bytes` 新增可选 `sheet`、`sample`；`inspect_bytes` 新增可选 `sheet`；默认行为不变。
+  - 新增 `Notice`、`STEP_KEYS`、`ISSUE_KEYS`；`CleanResult` / `InspectResult` / `CleanReport` /
+    `LoadedTable` 新增结构化字段（`step_items`、`notice_items`、`load_notice_items`、`removed_sample`）。
+  - `TableError` 新增可选 `code` / `params`，中文原文与旧构造方式不变；插件据此输出英文错误与警告。
+- **核心同步脚本**：`scripts/sync_dify_plugin_core.py` 只复制 `cleaning/` 运行时文件到
+  `dify-plugin/cleaning/`，`--check` 校验一致性；生成物不入库。
+- **测试**：新增 `tests/test_dify_plugin.py` 与 `tests/test_dify_plugin_core.py`，覆盖两工具成功/错误路径、
+  英文文案、假文件、虚构 CSV/XLSX（GBK、空/重复表头、合并单元格、千分位、公式开头、多工作表、超限、坏文件）；
+  同步修复 `tests/test_v250_release.py` 与当前 README 结构不一致的既有断言。
+- **已知限制**：M2 真实 Dify 环境端到端、`minimum_dify_version`、`create_blob_message` meta 行为与
+  `network.domains` 未在真实 Dify 验证；M4 公开提交前需用户确认插件名/账号/联系方式与对外口径。
+
 ## [2.5.0] — 2026-11-21
 
 > 交互与发现性版本：**清洗语义、默认值、上限、公共 API、引擎与 DSL 均未变**，CLI / HTTP API /

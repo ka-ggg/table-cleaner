@@ -162,16 +162,22 @@ def raise_shape_limit(rows: int, cols: int, source: str, hint: str = "", limits:
     if rows > lim.max_rows:
         raise TableError(
             f"{source}的行数 {rows:,} 超过上限 {lim.max_rows:,} 行；"
-            f"请拆分成多个小文件再上传，或删掉用不到的行。{tune}{tail}"
+            f"请拆分成多个小文件再上传，或删掉用不到的行。{tune}{tail}",
+            code="limit_rows",
+            params={"rows": rows, "limit": lim.max_rows},
         )
     if cols > lim.max_cols:
         raise TableError(
-            f"{source}的列数 {cols:,} 超过上限 {lim.max_cols:,} 列；请删掉不需要的列或拆分后再上传。{tune}{tail}"
+            f"{source}的列数 {cols:,} 超过上限 {lim.max_cols:,} 列；请删掉不需要的列或拆分后再上传。{tune}{tail}",
+            code="limit_cols",
+            params={"cols": cols, "limit": lim.max_cols},
         )
     if rows * cols > lim.max_cells:
         raise TableError(
             f"{source}有 {rows:,} 行 × {cols:,} 列，共 {rows * cols:,} 个单元格，"
-            f"单元格总数超过上限 {lim.max_cells:,} 个；请拆分后再上传。{tune}{tail}"
+            f"单元格总数超过上限 {lim.max_cells:,} 个；请拆分后再上传。{tune}{tail}",
+            code="limit_cells",
+            params={"rows": rows, "cols": cols, "cells": rows * cols, "limit": lim.max_cells},
         )
 
 
