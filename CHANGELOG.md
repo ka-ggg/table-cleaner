@@ -44,6 +44,16 @@
 - 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
 - sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
 
+### 修复（PR #26 第十轮复审：预算外物化时机与副本叠加）
+
+- CSV 引号状态机与 stdlib `csv.reader` 语义对齐（引号只在字段起始生效、`""` 转义、多行引号字段、字段中杂散引号按字面），流式字段超限在 `csv.reader`/pandas 之前早停；新增引号/转义/多行/分隔符/CRLF 用例。
+- 报告预算前置：新增不物化 JSON 的 UTF-8/转义字节估算器，`inspect_table`/`clean_table` 在渲染文本与 `json.dumps` 之前拦截控制字符表头造成的 JSON 放大（`report_too_large`）；保留精确边界测试。
+- GBK/GB18030 编码放大与类型转换副本链：CSV 改为单次严格解码并复用文本预检，新增解码后 UTF-8 文本预算 `<= upload limit`（`limit_decoded_bytes`）；最坏 GBK + to_number 副本场景校准 RSS < 256 MiB（约 220 MB）。
+- 三个缺失英文渲染的 Notice code 补齐（`computed_all_empty`、`rename_duplicate_source`、`xlsx_active_content_stripped`），并覆盖全部 core Notice code；表头空白去除新增 `headers_trimmed` 警告（不再误报为重复列名）。
+- 文档预算数字与实现对齐：选中工作表与 styles 分开写清（core 工作表 6,505,000 元素 vs styles 辅助上限 100,000 元素；plugin 工作表/styles 均 75,000 元素），共享串文本 <= min(20 MB, upload)，CSV 解码预算；文档测试直接断言实现常量计算出的真实数字。
+- 真正删除死代码 `_scan_aux_part` 与 `_SafeStream.tag_len`，CHANGELOG 声明与代码一致。
+- 次要：XLSX 导出捕获 `IllegalCharacterError` 转为 `xlsx_illegal_character`；自动选表在部分表超限、其余仅表头/为空时给出准确文案；宏表/对话框表（`xl/macrosheets/*`、`xl/dialogsheets/*`）净化时剥离并提示 `xlsx_active_content_stripped`；补 L5 二十处精确性回归测试。
+
 ### 架构（PR #26 第八/九轮复审：净化 zip 管线与预算外维度）
 
 - 预检后重建只含白名单部件的内存净化 zip 再交给 openpyxl/pandas：`[Content_Types].xml`、`_rels/.rels`、最小 `xl/workbook.xml`、最小 workbook rels、选中工作表（仅保留 sheetData 值与 mergeCells；共享串按需转 inlineStr、inline 富文本展平、公式剥离保留缓存值、保留样式索引）、可选 `xl/styles.xml`、保留 date1904。

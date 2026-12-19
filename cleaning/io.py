@@ -165,9 +165,16 @@ def _detect_delimiter(text: str) -> str:
 
 
 def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
-    """流式数字段：任一条记录在引用外出现超过 max_cols 个分隔符就立刻停止，不物化整行。"""
+    """流式数字段，语义对齐 stdlib csv.reader（doublequote、引号只在字段起始生效）。
+
+    - 引号仅在字段起始位置开启 quoted 字段；字段中间的杂散引号按字面字符处理；
+    - quoted 字段里的 `""` 是转义引号，分隔符/换行不切字段；
+    - 引号闭合后到分隔符前的字符属于同一字段；
+    - 任意记录字段数超过 max_cols 立即返回 True（不物化整行、不进入 pandas）。
+    """
     fields = 1
     quoted = False
+    field_start = True
     index = 0
     length = len(text)
     while index < length:
@@ -178,16 +185,23 @@ def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
                     index += 2
                     continue
                 quoted = False
-        elif char == '"':
+            index += 1
+            continue
+        if char == '"' and field_start:
             quoted = True
+            field_start = False
         elif char == delimiter:
             fields += 1
             if fields > max_cols:
                 return True
+            field_start = True
         elif char == "\n" or char == "\r":
             if char == "\r" and index + 1 < length and text[index + 1] == "\n":
                 index += 1
             fields = 1
+            field_start = True
+        else:
+            field_start = False
         index += 1
     return False
 
@@ -199,6 +213,8 @@ def _estimate_csv_shape(
     header_row: int = 1,
     limits: Limits | None = None,
     deadline: Deadline | None = None,
+    *,
+    text: str | None = None,
 ) -> tuple[int, int] | None:
     """解析前估算 CSV 的行列数（行数已扣掉表头上面的行）。
 
@@ -207,7 +223,8 @@ def _estimate_csv_shape(
     超过行数上限就早停，不必读完整个文件。
     """
     lim = limits or current_limits()
-    text = data.decode(encoding, errors="ignore")
+    if text is None:
+        text = data.decode(encoding, errors="ignore")
     if _csv_fields_exceed(text, delimiter, lim.max_cols):
         return 0, lim.max_cols + 1  # 宽行早停：不创建字段列表，也不进入 pandas
     reader = csv.reader(StringIO(text), delimiter=delimiter)
@@ -255,83 +272,99 @@ def _read_csv(
             code="csv_binary",
         )
     notices: list[Notice] = []
-    for encoding in ("utf-8-sig", "gb18030"):
-        text = data.decode(encoding, errors="ignore")
-        delimiter = _detect_delimiter(text)
-        # 先按行数和表头列数预检，超限的文件不进入 read_csv，避免先占满内存
-        estimate = _estimate_csv_shape(data, encoding, delimiter, header_row, limits, deadline)
-        if estimate is not None:
-            check_shape_limits(*estimate, "文件", limits=limits)
-        deadline.check("读取 CSV")
+    try:
+        text = data.decode("utf-8-sig")
+        encoding = "utf-8-sig"
+    except UnicodeDecodeError:
         try:
-            df = pd.read_csv(
-                BytesIO(data),
-                encoding=encoding,
-                sep=delimiter,
-                dtype=str,  # 按原文读取：保留 00123 这类编号，0 不会被当成空
-                keep_default_na=False,  # "NA"、"null" 这类文字不当缺失值
-                header=header_row - 1,
-            )
+            text = data.decode("gb18030")
         except UnicodeDecodeError:
-            continue
-        except pd.errors.EmptyDataError:
-            if header_row > 1:
-                raise _csv_header_too_large(header_row) from None
-            raise TableError("CSV 里没有任何数据（文件为空，或只有空白字符）。", code="csv_empty") from None
-        except pd.errors.ParserError as exc:
-            if "Passed header=" in str(exc):  # 表头行比文件还靠下
-                raise _csv_header_too_large(header_row) from None
             raise TableError(
-                f"CSV 格式无法解析，请检查是否用{CSV_DELIMITERS[delimiter]}分隔、引号是否成对。",
-                code="csv_parse_error",
-                params={"delimiter": delimiter},
-            ) from exc
+                "CSV 编码无法识别，请用 Excel 另存为「CSV UTF-8」后重试。",
+                code="csv_encoding_unrecognized",
+            ) from None
+        encoding = "gb18030"
+    # GBK/GB18030 解码成 UTF-8 会放大（最多约 1.5 倍）；解码文本与副本链统一按上传上限计预算。
+    decoded_bytes = len(text.encode("utf-8"))
+    if decoded_bytes > limits.max_upload_bytes:
+        raise TableError(
+            f"CSV 解码后的文本有 {decoded_bytes:,} 字节（UTF-8），超过预算上限 {limits.max_upload_bytes:,} 字节"
+            "（GBK/GB18030 编码放大计入预算）；请拆分文件后再上传。",
+            code="limit_decoded_bytes",
+            params={"bytes": decoded_bytes, "limit": limits.max_upload_bytes},
+        )
+    delimiter = _detect_delimiter(text)
+    # 先按行数和表头列数预检，超限的文件不进入 read_csv，避免先占满内存
+    estimate = _estimate_csv_shape(data, encoding, delimiter, header_row, limits, deadline, text=text)
+    if estimate is not None:
+        check_shape_limits(*estimate, "文件", limits=limits)
+    deadline.check("读取 CSV")
+    if encoding == "gb18030":
+        notices.append(
+            Notice(
+                "csv_encoding_fallback",
+                "文件不是 UTF-8 编码，已按 GB18030（兼容 GBK）读取；"
+                "如果看到乱码，请用 Excel 另存为「CSV UTF-8」再上传。",
+            )
+        )
+    try:
+        df = pd.read_csv(
+            StringIO(text),
+            sep=delimiter,
+            dtype=str,  # 按原文读取：保留 00123 这类编号，0 不会被当成空
+            keep_default_na=False,  # "NA"、"null" 这类文字不当缺失值
+            header=header_row - 1,
+        )
+    except pd.errors.EmptyDataError:
         if header_row > 1:
-            notices.append(
-                Notice(
-                    "header_row_ignored",
-                    f"已把第 {header_row} 行作为表头，上面 {header_row - 1} 行已忽略；"
-                    "如果数据行被少吃掉了，请把「表头在第几行」调小。",
-                    {"header_row": header_row, "ignored_rows": header_row - 1},
-                )
+            raise _csv_header_too_large(header_row) from None
+        raise TableError("CSV 里没有任何数据（文件为空，或只有空白字符）。", code="csv_empty") from None
+    except pd.errors.ParserError as exc:
+        if "Passed header=" in str(exc):  # 表头行比文件还靠下
+            raise _csv_header_too_large(header_row) from None
+        raise TableError(
+            f"CSV 格式无法解析，请检查是否用{CSV_DELIMITERS[delimiter]}分隔、引号是否成对。",
+            code="csv_parse_error",
+            params={"delimiter": delimiter},
+        ) from exc
+    finally:
+        # 让重新分配 df 后的解码文本尽快释放，降低 GBK 放大场景的峰值副本
+        text = ""
+        estimate = None
+    if header_row > 1:
+        notices.append(
+            Notice(
+                "header_row_ignored",
+                f"已把第 {header_row} 行作为表头，上面 {header_row - 1} 行已忽略；"
+                "如果数据行被少吃掉了，请把「表头在第几行」调小。",
+                {"header_row": header_row, "ignored_rows": header_row - 1},
             )
-        if delimiter != ",":
-            name = CSV_DELIMITERS[delimiter]
-            notices.append(
-                Notice(
-                    "csv_delimiter",
-                    f"文件是{name}分隔的（不是逗号），已自动按{name}解析；"
-                    "如果分列不对，请用 Excel 另存为「CSV UTF-8（逗号分隔）」再上传。",
-                    {"delimiter": delimiter, "delimiter_name": name},
-                )
+        )
+    if delimiter != ",":
+        name = CSV_DELIMITERS[delimiter]
+        notices.append(
+            Notice(
+                "csv_delimiter",
+                f"文件是{name}分隔的（不是逗号），已自动按{name}解析；"
+                "如果分列不对，请用 Excel 另存为「CSV UTF-8（逗号分隔）」再上传。",
+                {"delimiter": delimiter, "delimiter_name": name},
             )
-        if encoding == "gb18030":
-            notices.append(
-                Notice(
-                    "csv_encoding_fallback",
-                    "文件不是 UTF-8 编码，已按 GB18030（兼容 GBK）读取；"
-                    "如果看到乱码，请用 Excel 另存为「CSV UTF-8」再上传。",
-                )
+        )
+    df = _require_data(df, "文件", limits, allow_empty=allow_empty)  # 解析后再确认一次实际行列/单元格
+    df = _blank_to_na(df)
+    _check_cell_lengths(df)
+    if df.shape[1] == 1:
+        notices.append(
+            Notice(
+                "csv_single_column",
+                "这个文件只解析出一列：没有识别到逗号、分号、制表符或竖线分隔符。"
+                "如果内容本来应该分列，请确认原文件格式，或用 Excel 另存为"
+                "「CSV UTF-8（逗号分隔）」再上传。",
             )
-        df = _require_data(df, "文件", limits, allow_empty=allow_empty)  # 解析后再确认一次实际行列/单元格
-        df = _blank_to_na(df)
-        _check_cell_lengths(df)
-        if df.shape[1] == 1:
-            notices.append(
-                Notice(
-                    "csv_single_column",
-                    "这个文件只解析出一列：没有识别到逗号、分号、制表符或竖线分隔符。"
-                    "如果内容本来应该分列，请确认原文件格式，或用 Excel 另存为"
-                    "「CSV UTF-8（逗号分隔）」再上传。",
-                )
-            )
-        df, header_notices = _normalize_headers_detailed(df)
-        notices.extend(header_notices)
-        return LoadedTable(df=df, notes=[item.message for item in notices], notice_items=tuple(notices))
-    raise TableError(
-        "CSV 编码无法识别，请用 Excel 另存为「CSV UTF-8」后重试。",
-        code="csv_encoding_unrecognized",
-    )
+        )
+    df, header_notices = _normalize_headers_detailed(df)
+    notices.extend(header_notices)
+    return LoadedTable(df=df, notes=[item.message for item in notices], notice_items=tuple(notices))
 
 
 # ---------------------------------------------------------------- XLSX
@@ -536,17 +569,23 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
     auto_named: list[str] = []
     seen: set[str] = set()
     columns: list[str] = []
+    trimmed: list[dict[str, str]] = []
+    duplicated = False
     for position, column in enumerate(df.columns, 1):
         raw = str(column)
         text = raw.strip()
-        if not text or _UNNAMED_RE.fullmatch(text):
+        auto = not text or _UNNAMED_RE.fullmatch(text)
+        if auto:
             text = f"列{position}"
             auto_named.append(text)
+        elif raw != text:
+            trimmed.append({"from": raw, "to": text})
         base = text
         suffix = 2
         while text in seen:
             text = f"{base}_{suffix}"
             suffix += 1
+            duplicated = True
         seen.add(text)
         columns.append(text)
     renamed_pairs = [{"from": str(old), "to": new} for old, new in zip(df.columns, columns) if str(old) != new]
@@ -561,8 +600,15 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
                 {"count": len(auto_named), "names": auto_named, "renamed": renamed_pairs},
             )
         )
-    renamed = [str(old) for old, new in zip(df.columns, columns) if str(old) != new]
-    if renamed and not auto_named:
+    if trimmed:
+        notices.append(
+            Notice(
+                "headers_trimmed",
+                f"有 {len(trimmed)} 个表头首尾带空白，已去掉；需要的话可在「列重命名」里改。",
+                {"count": len(trimmed), "renamed": trimmed},
+            )
+        )
+    if duplicated and not auto_named:
         notices.append(
             Notice(
                 "headers_deduplicated",

@@ -24,14 +24,17 @@ LLM 生成的代码。
 ## 限制
 
 **核心库默认（`cleaning.Limits`）**：上传 10 MB、行 500,000、列 1,000、单元格 2,000,000、
-XLSX 解压 200 MB、超时 60 秒；核心派生 XML 预算：选中表/styles 6,500,000 元素 / 9,000,000 属性 /
-20 MB 文本、清单/rels 100,000 元素且各 8 MB、被引用 sharedStrings 500,000 元素、导出 50 MB。
+XLSX 解压 200 MB、超时 60 秒；核心派生 XML 预算：选中工作表 6,505,000 元素 / 9,010,000 属性 /
+20 MB 文本、styles 100,000 元素（辅助部件上限，即 min(6,505,000,100,000)）/ 9,010,000 属性 / 20 MB 文本、
+清单/rels 100,000 元素且各 8 MB、被引用 sharedStrings 500,000 元素且文本 ≤ min(20 MB, 上传上限)、
+CSV 解码 UTF-8 文本 ≤ 上传上限（计入 GBK/GB18030 放大）、导出 50 MB。
 **插件覆盖**：上传 ≤ 10 MB、行 ≤ 10,000（行号跨度 ≤ 10,001）、列 ≤ 200、单元格 ≤ 20,000、
 XLSX 解压 ≤ 16 MB、`header_row` 1..10,000、规则 ≤ 500 条、参数 ≤ 64 KB、报告输出 ≤ 512 KB、
 导出 ≤ 50 MB、单格/表头 ≤ 32,767 字符、计算列 ≤ 100 位、共享串/内联文本展开 ≤ min(32 MB, 上传上限)
-（插件限额下 10 MB）。**插件派生 XML 预算**：选中工作表与 styles 各自 ≤ 75,000 元素 / 110,000 属性 /
-20 MB 文本；清单/workbook rels ≤ 100,000 元素且各 ≤ 8 MB；被引用 sharedStrings ≤ 160,000 元素
-（全局上限 500,000）；工作表 ≤ 256 个。未读部件（docProps、chartsheets、drawings、charts、批注、
+（插件限额下 10 MB）；CSV 解码 UTF-8 文本 ≤ 10 MB。**插件派生 XML 预算**：选中工作表
+75,000 元素 / 110,000 属性 / 20 MB 文本；styles 75,000 元素（min(75,000, 辅助上限 100,000)）/
+110,000 属性 / 20 MB 文本；清单/workbook rels ≤ 100,000 元素且各 ≤ 8 MB；被引用 sharedStrings
+≤ 160,000 元素（全局上限 500,000）且文本 ≤ min(20 MB, 上传上限)；工作表 ≤ 256 个。未读部件（docProps、chartsheets、drawings、charts、批注、
 透视表、外部超链接、threadedComments、slicerCache、richData、customXml、theme、未引用共享串、
 未选工作表）在解析前剥离且不计预算；VBA 宏（vbaProject）、ActiveX、ctrlProps 与嵌入式 OLE 部件在读取前
 剥离并提示 `xlsx_active_content_stripped`（不会执行）。解析前会重建内存净化 zip，只含白名单部件

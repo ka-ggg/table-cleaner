@@ -332,5 +332,77 @@
     "tests": [
       "tests/test_review9_fixes_core.py"
     ]
+  },
+  {
+    "id": "csv-stray-quote-guard",
+    "file": "cleaning/io.py",
+    "old": "        if char == '\"' and field_start:",
+    "new": "        if char == '\"':",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "csv-decoded-budget",
+    "file": "cleaning/io.py",
+    "old": "    if decoded_bytes > limits.max_upload_bytes:",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "json-control-escape-estimate",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "            total += 2 if char in \"\\b\\f\\n\\r\\t\" else 6",
+    "new": "            total += 1",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "report-render-precheck",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "    _ensure_json_budget(payload)  # 先估算 JSON，控制字符/超长表头放大在渲染与 dumps 之前拦截",
+    "new": "    pass",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "headers-trim-warning",
+    "file": "cleaning/io.py",
+    "old": "    if trimmed:\n        notices.append(",
+    "new": "    if False:\n        notices.append(",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "illegal-character-catch",
+    "file": "cleaning/export.py",
+    "old": "    except IllegalCharacterError as exc:",
+    "new": "    except LookupError as exc:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "autoselect-mixed-message",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "                        if len(skipped) == total:",
+    "new": "                        if True:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "computed-empty-renderer",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "    if code == \"computed_all_empty\":",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
   }
 ]

@@ -19,7 +19,6 @@ from .limits import (
     check_shape_limits,
     current_limits,
     current_max_aux_elements,
-    current_max_aux_text_bytes,
     current_max_cell_chars,
     current_max_expanded_bytes,
     current_max_manifest_bytes,
@@ -81,41 +80,6 @@ def _aux_too_large(part: str, kind: str, value: int, limit: int) -> TableError:
     )
 
 
-def _scan_aux_part(archive: zipfile.ZipFile, part: str, deadline: Deadline | None = None) -> None:
-    """扫描 workbook/styles 等辅助部件：限制元素数、文本字节数与解压字节数。"""
-    if part not in archive.namelist():
-        return
-    limit_bytes = current_max_aux_text_bytes()
-    limit_elements = current_max_aux_elements()
-    info = archive.getinfo(part)
-    if info.file_size > limit_bytes:
-        raise _aux_too_large(part, "bytes", info.file_size, limit_bytes)
-    elements = 0
-    text_bytes = 0
-    events = 0
-    try:
-        with archive.open(part) as stream:
-            for event, elem in ET.iterparse(stream, events=("start", "end")):
-                if event == "start":
-                    elements += 1
-                    if elements > limit_elements:
-                        raise _aux_too_large(part, "elements", elements, limit_elements)
-                else:
-                    if elem.text:
-                        text_bytes += len(elem.text.encode("utf-8"))
-                        if text_bytes > limit_bytes:
-                            raise _aux_too_large(part, "text_bytes", text_bytes, limit_bytes)
-                    elem.clear()
-                events += 1
-                if deadline is not None and events % 20000 == 0:
-                    deadline.check("预检 XLSX")
-    except ET.ParseError as exc:
-        raise TableError(
-            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
-            code="xlsx_corrupt",
-        ) from exc
-
-
 def _unsupported_part(part: str, reason: str) -> TableError:
     return TableError(
         f"XLSX 部件「{part}」不在标准位置或不受支持（{reason}）；请用 Excel 重新保存后再上传。",
@@ -152,7 +116,6 @@ class _SafeStream:
         self.checked_encoding = False
         self.state = 0  # 0 text, 1 tag, 2 single quote, 3 double quote
         self.quote = 0
-        self.tag_len = 0
         self.tag_bytes = 0
         self.quote_bytes = 0
 
@@ -195,7 +158,6 @@ class _SafeStream:
                 if self.state == 0:
                     if byte == 60:  # <
                         self.state = 1
-                        self.tag_len = 1
                         self.tag_bytes += 1
                         if self.max_tag_bytes is not None and self.tag_bytes > self.max_tag_bytes:
                             raise _aux_too_large(self.part, "tag_bytes", self.tag_bytes, self.max_tag_bytes)
@@ -206,7 +168,6 @@ class _SafeStream:
                             params={"part": self.part, "reason": "NUL byte"},
                         )
                 elif self.state == 1:
-                    self.tag_len += 1
                     self.tag_bytes += 1
                     if self.max_tag_bytes is not None and self.tag_bytes > self.max_tag_bytes:
                         raise _aux_too_large(self.part, "tag_bytes", self.tag_bytes, self.max_tag_bytes)
@@ -1108,6 +1069,8 @@ def prepare_xlsx_read(
                     or low_name.startswith("xl/activex/")
                     or low_name.startswith("xl/embeddings/")
                     or low_name.startswith("xl/ctrlprops/")
+                    or low_name.startswith("xl/macrosheets/")
+                    or low_name.startswith("xl/dialogsheets/")
                 ):
                     stripped.append(name)
                 seen_names.add(name)
@@ -1160,6 +1123,16 @@ def prepare_xlsx_read(
                     pattern = r"xl/worksheets/[^/]+\.xml" if suffix == "worksheet" else r"xl/chartsheets/[^/]+\.xml"
                     if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
                         raise _unsupported_part(resolved, f"{suffix} target must be canonical")
+                elif suffix in ("macrosheet", "dialogsheet"):
+                    folder_name = "macrosheets" if suffix == "macrosheet" else "dialogsheets"
+                    if (
+                        mode == "External"
+                        or not re.fullmatch(rf"xl/{folder_name}/[^/]+\.xml", resolved)
+                        or resolved not in seen_names
+                    ):
+                        raise _unsupported_part(resolved, f"{suffix} target must be canonical")
+                    if resolved not in stripped:
+                        stripped.append(resolved)
                 elif suffix in ("styles", "sharedStrings", "theme"):
                     pattern = {
                         "styles": r"xl/styles\.xml",
@@ -1189,6 +1162,8 @@ def prepare_xlsx_read(
                     if not sname or not rid or rid not in workbook_rels:
                         raise _unsupported_part("xl/workbook.xml", "sheet r:id missing from workbook relationships")
                     suffix, target, mode = workbook_rels[rid]
+                    if suffix in ("macrosheet", "dialogsheet"):
+                        return
                     if suffix not in ("worksheet", "chartsheet"):
                         raise _unsupported_part("xl/workbook.xml", f"sheet r:id points to {suffix} relationship")
                     if suffix == "worksheet" and mode != "External":
@@ -1264,8 +1239,18 @@ def prepare_xlsx_read(
                 if selected_index is None:
                     if skipped:
                         detail = "；".join(f"「{item.name}」{item.reason}" for item in skipped)
+                        if len(skipped) == total:
+                            message = (
+                                f"这个文件的每张工作表都超过了单表上限：{detail}。"
+                                "请拆分文件，或先用 Excel 删掉用不到的表再上传。"
+                            )
+                        else:
+                            message = (
+                                f"自动选表没有找到有数据行的工作表：{detail}；"
+                                "其余工作表只有表头或为空。请调整「表头在第几行」、拆分文件或删掉用不到的表。"
+                            )
                         raise TableError(
-                            f"这个文件的每张工作表都超过了单表上限：{detail}。请拆分文件，或先用 Excel 删掉用不到的表再上传。",
+                            message,
                             code="all_sheets_over_limit",
                             params={
                                 "sheets": [

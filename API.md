@@ -7,14 +7,16 @@
 ## 预算真相（Core / Plugin / 派生 XML）
 
 - **Core defaults（`cleaning.Limits`）**：上传 10 MB、行 500,000、列 1,000、单元格 2,000,000、
-  XLSX 解压 200 MB、超时 60 秒；核心派生 XML 预算：选中表/styles 各 6,500,000 元素 /
-  9,000,000 属性 / 20 MB 文本；清单/workbook rels 100,000 元素且各 8 MB；被引用 sharedStrings
-  500,000 元素；导出 50 MB。
+  XLSX 解压 200 MB、超时 60 秒；核心派生 XML 预算：选中工作表 6,505,000 元素 / 9,010,000 属性 /
+  20 MB 文本；styles 100,000 元素（辅助部件上限，min(6,505,000,100,000)）/ 9,010,000 属性 / 20 MB 文本；
+  清单/workbook rels 100,000 元素且各 8 MB；被引用 sharedStrings 500,000 元素且文本 <= min(20 MB, 上传上限)；
+  CSV 解码 UTF-8 文本 <= 上传上限（GBK/GB18030 放大计入）；导出 50 MB。
 - **Plugin overrides**：上传 10 MB、行 10,000、列 200、单元格 20,000、XLSX 解压 16 MB、
   `header_row` 10,000、规则 500、参数 64 KB、报告 512 KB、超时 30 秒（协作式软上限，无硬杀）；
-  派生 XML 预算：选中表/styles 各 75,000 元素 / 110,000 属性 / 20 MB 文本；清单/workbook rels
-  100,000 元素且各 8 MB；被引用 sharedStrings 160,000 元素（全局上限 500,000）；共享串/内联展开
-  <= min(32 MB, 上传上限)。
+  派生 XML 预算：选中工作表 75,000 元素 / 110,000 属性 / 20 MB 文本；styles 75,000 元素
+  （min(75,000, 辅助上限 100,000)）/ 110,000 属性 / 20 MB 文本；清单/workbook rels 100,000 元素且各
+  8 MB；被引用 sharedStrings 160,000 元素（全局上限 500,000）且文本 <= min(20 MB, 上传上限)；
+  共享串/内联展开 <= min(32 MB, 上传上限)；CSV 解码 UTF-8 文本 <= 10 MB（GBK/GB18030 放大计入）。
 - **Derived XML budgets**：选中表/styles 与清单/共享串分别计数；未读部件（docProps/chartsheets/
   drawings/comments/pivots/themes/未引用 sharedStrings/未选表等）不解析；VBA/ActiveX/ctrlProps/
   嵌入 OLE 剥离并提示 `xlsx_active_content_stripped`；XML 起始标签（含 xmlns URI）上限 4,096 字节；
@@ -128,7 +130,7 @@
 
 ### 8.2 错误 code 与安全边界（v2.5.0+）
 
-- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`duplicate_sheet_names` / `limit_sheets`（重名工作表/工作表数上限）、`xlsx_aux_too_large`（sharedStrings/workbook/styles 元素/文本/字节预算）、`invalid_column_ref` / `duplicate_cell_ref`（>3 字母列引用、同坐标/同行重复）、`computed_result_too_large`（计算列结果 >100 位）、`timeout`（总超时，含检查末端与导出）等；CSV 预检逐记录统计最大列数（宽行早停）；清理后按最终行列再次校验列数/单元格上限；导出预算按所有列实际字符串化 UTF-8 字节计，并支持重复列名。
+- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`duplicate_sheet_names` / `limit_sheets`（重名工作表/工作表数上限）、`xlsx_aux_too_large`（sharedStrings/workbook/styles 元素/文本/字节预算）、`limit_decoded_bytes`（CSV 解码后 UTF-8 文本超上传上限）、`xlsx_illegal_character`（XLSX 导出遇到不可打印控制字符）、`invalid_column_ref` / `duplicate_cell_ref`（>3 字母列引用、同坐标/同行重复）、`computed_result_too_large`（计算列结果 >100 位）、`timeout`（总超时，含检查末端与导出）等；CSV 预检逐记录统计最大列数（宽行早停）；清理后按最终行列再次校验列数/单元格上限；导出预算按所有列实际字符串化 UTF-8 字节计，并支持重复列名。
 - XLSX 预检覆盖无 `r` 属性单元格、稀疏行号跨度、单元格元素总数、单格长度与共享字符串引用展开字节；预检按选中表范围进行（自动选表优先有数据行的工作表，只有表头表仅作回退），未引用共享字符串/未选表的超长格不会拖死正常表。
 | `render_report(result)` | 把 `CleanResult` / `InspectResult` 渲染成终端/Markdown 可读文本 |
 | `options_from_rules(rules)` | 模板规则字典 → `CleanOptions` |

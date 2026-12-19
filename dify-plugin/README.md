@@ -43,18 +43,23 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 ## Limits and supported scope
 
 **Core library defaults** (`cleaning.Limits`): upload 10 MB, rows 500,000, columns 1,000,
-cells 2,000,000, XLSX uncompressed 200 MB, timeout 60 s; selected worksheet/styles XML budgets:
-6,500,000 elements / 9,000,000 attributes / 20 MB text (derived from core Limits); manifest/rels
-100,000 elements and 8 MB each; referenced sharedStrings 500,000 elements; export 50 MB.
+cells 2,000,000, XLSX uncompressed 200 MB, timeout 60 s; derived core XML budgets: selected
+worksheet 6,505,000 elements / 9,010,000 attributes / 20 MB text; styles 100,000 elements
+(the 100,000 auxiliary cap, so min(6,505,000, 100,000)) / 9,010,000 attributes / 20 MB text;
+manifest/rels 100,000 elements and 8 MB each; referenced sharedStrings 500,000 elements and
+text <= min(20 MB, upload limit); CSV decoded UTF-8 text <= upload limit (GBK/GB18030
+expansion counted); export 50 MB.
 
 **Plugin overrides** (`dify-plugin` / LLM tool): upload/declared file <= 10 MB, rows <= 10,000
 (row-number span <= 10,001), columns <= 200, cells <= 20,000, XLSX uncompressed <= 16 MB,
 `header_row` 1..10,000, rule lines <= 500, parameter text <= 64 KB, report output <= 512 KB, export
 <= 50 MB, cell/header <= 32,767 chars, computed results <= 100 digits; shared-string/inline
 text expansion <= min(32 MB, upload limit) (10 MB at plugin limits). **Derived plugin XML
-budgets**: selected worksheet and styles are each bounded by <= 75,000 elements / 110,000
-attributes / 20 MB text; manifest/workbook rels <= 100,000 elements and <= 8 MB each;
-referenced sharedStrings <= 160,000 elements (global cap 500,000); worksheets <= 256.
+budgets**: selected worksheet 75,000 elements / 110,000 attributes / 20 MB text; styles 75,000
+elements (min(75,000, auxiliary cap 100,000)) / 110,000 attributes / 20 MB text;
+manifest/workbook rels <= 100,000 elements and <= 8 MB each; referenced sharedStrings
+<= 160,000 elements (global cap 500,000) and text <= min(20 MB, upload limit); worksheets
+<= 256; CSV decoded UTF-8 text <= upload limit (10 MB at plugin limits).
 Unread parts (`docProps`, chartsheets, drawings, charts, comments, pivots, external hyperlinks,
 threadedComments, slicerCache, richData, customXml, themes, unused sharedStrings and unselected
 worksheets) are stripped before parsing and are not budgeted; VBA macros (`vbaProject`), ActiveX,

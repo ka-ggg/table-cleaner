@@ -119,14 +119,111 @@ def _check_param_budget(parameters: dict[str, Any]) -> None:
         )
 
 
+class _JsonSizeExceeded(Exception):
+    pass
+
+
+def _json_string_size(value: str, limit: int) -> int:
+    """Estimate JSON UTF-8 bytes (ensure_ascii=False); raise as soon as limit is exceeded without materializing."""
+    total = 2
+    if total > limit:
+        raise _JsonSizeExceeded
+    for char in value:
+        code = ord(char)
+        if code < 0x20:
+            total += 2 if char in "\b\f\n\r\t" else 6
+        elif char == '"' or char == "\\":
+            total += 2
+        elif code <= 0x7F:
+            total += 1
+        elif code <= 0x7FF:
+            total += 2
+        elif code <= 0xFFFF:
+            total += 3
+        else:
+            total += 4
+        if total > limit:
+            raise _JsonSizeExceeded
+    return total
+
+
+def _json_value_size(value: Any, limit: int) -> int:
+    if value is None:
+        return 4
+    if value is True:
+        return 4
+    if value is False:
+        return 5
+    if isinstance(value, str):
+        return _json_string_size(value, limit)
+    if isinstance(value, int):
+        return len(str(value))
+    if isinstance(value, float):
+        return len(json.dumps(value))
+    if isinstance(value, (list, tuple)):
+        total = 2
+        if total > limit:
+            raise _JsonSizeExceeded
+        for index, item in enumerate(value):
+            if index:
+                total += 2
+            total += _json_value_size(item, limit - total)
+            if total > limit:
+                raise _JsonSizeExceeded
+        return total
+    if isinstance(value, dict):
+        total = 2
+        if total > limit:
+            raise _JsonSizeExceeded
+        for index, (key, item) in enumerate(value.items()):
+            if index:
+                total += 2
+            if isinstance(key, str):
+                total += _json_string_size(key, limit - total)
+            else:
+                total += _json_string_size(str(key), limit - total)
+            total += 2  # ": "
+            total += _json_value_size(item, limit - total)
+            if total > limit:
+                raise _JsonSizeExceeded
+        return total
+    total = len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+    if total > limit:
+        raise _JsonSizeExceeded
+    return total
+
+
+def _json_size_within(value: Any, limit: int) -> bool:
+    if limit < 0:
+        return False
+    try:
+        _json_value_size(value, limit)
+        return True
+    except _JsonSizeExceeded:
+        return False
+
+
+def _raise_report_too_large() -> None:
+    raise PluginError(
+        f"The generated report exceeds the size limit ({MAX_REPORT_BYTES:,} bytes). "
+        "Reduce columns, rule lines, or warnings.",
+        code="report_too_large",
+    )
+
+
+def _ensure_json_budget(payload: dict[str, Any]) -> None:
+    """Estimate JSON output size before rendering text or calling json.dumps.
+
+    Control-character escaping can expand the payload several times; estimate first and fail fast.
+    """
+    if not _json_size_within(payload, MAX_REPORT_BYTES):
+        _raise_report_too_large()
+
+
 def _ensure_report_budget(text: str, payload: dict[str, Any]) -> None:
-    total = len(text.encode("utf-8")) + len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
-    if total > MAX_REPORT_BYTES:
-        raise PluginError(
-            f"The generated report is too large ({total:,} bytes; limit {MAX_REPORT_BYTES:,} bytes). "
-            "Reduce columns, rule lines, or warnings.",
-            code="report_too_large",
-        )
+    text_bytes = len(text.encode("utf-8"))
+    if not _json_size_within(payload, MAX_REPORT_BYTES - text_bytes):
+        _raise_report_too_large()
 
 
 def _reject_unknown(parameters: dict[str, Any], allowed: frozenset[str]) -> None:
@@ -460,6 +557,17 @@ _ERROR_MESSAGES: dict[str, Any] = {
         f"The XLSX package uses an unsupported or non-standard part ({p.get('part', '')}: {p.get('reason', '')}). "
         "Re-save the file in Excel and try again."
     ),
+    "limit_decoded_bytes": lambda p: (
+        f"Decoded CSV text is {p.get('bytes', 0):,} bytes (UTF-8), exceeding the limit of "
+        f"{p.get('limit', 0):,} bytes (GBK/GB18030 encoding expansion is counted); split the file and try again."
+    ),
+    "xlsx_illegal_character": lambda p: (
+        "The table contains control characters that Excel XLSX cannot store; clean the values or export CSV instead."
+    ),
+    "report_too_large": lambda p: (
+        f"The generated report exceeds the size limit ({p.get('limit', MAX_REPORT_BYTES):,} bytes). "
+        "Reduce columns, rule lines, or warnings."
+    ),
 }
 
 
@@ -624,6 +732,27 @@ def _render_notice(notice: Notice) -> str:
     if code == "computed_failed":
         reason = _computed_reason(str(p.get("error_code", "")), p.get("error_params", {}))
         return f'Computed column "{p.get("name", "")}" was not created: {reason}.'
+    if code == "computed_all_empty":
+        return (
+            f'Computed column "{p.get("name", "")}" has all empty results '
+            "(referenced columns may not be numeric or are entirely empty); check the expression."
+        )
+    if code == "rename_duplicate_source":
+        return (
+            f'Column "{p.get("old", "")}" appears more than once in rename rules; '
+            f'only the first mapping was used and the later target "{p.get("new", "")}" was ignored.'
+        )
+    if code == "xlsx_active_content_stripped":
+        parts = _names(p.get("parts", []))
+        return (
+            "VBA macros, ActiveX controls, macro sheets, ctrlProps, or embedded OLE parts were stripped "
+            f"before parsing and were not executed: {parts}."
+        )
+    if code == "headers_trimmed":
+        return (
+            f"{p.get('count', 0)} header name(s) had leading/trailing whitespace removed; "
+            "rename columns with `rename_columns` if the trim was not intended."
+        )
     if code == "computed_infinite_values":
         return (
             f'Computed column "{p.get("name", "")}": {p.get("count", 0)} cell(s) resulted in infinity '
@@ -816,8 +945,9 @@ def inspect_table(tool_parameters: dict[str, Any]) -> tuple[str, dict[str, Any]]
         )
     except TableError as exc:
         raise PluginError(error_message(exc), code=exc.code) from None
-    text = render_inspect_report(result)
     payload = inspect_payload(result)
+    _ensure_json_budget(payload)  # estimate JSON before render/json.dumps; control chars expand up to 6x
+    text = render_inspect_report(result)
     _ensure_report_budget(text, payload)
     return text, payload
 
@@ -875,8 +1005,9 @@ def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
         raise PluginError(error_message(exc), code=exc.code) from None
 
     output_name = output_filename(filename, export_format)
-    text = render_clean_report(result, output_name, formula_mode)
     payload = clean_payload(result, output_name, formula_mode)
+    _ensure_json_budget(payload)
+    text = render_clean_report(result, output_name, formula_mode)
     _ensure_report_budget(text, payload)
     return CleanOutput(
         text=text,

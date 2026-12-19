@@ -17,6 +17,7 @@ from io import BytesIO
 from typing import Sequence
 
 import pandas as pd
+from openpyxl.utils.exceptions import IllegalCharacterError
 
 from .errors import TableError
 from .limits import (
@@ -215,16 +216,22 @@ def to_xlsx_bytes(df: pd.DataFrame, number_mode: str = "text") -> bytes:
         )
     out = numbers_where_possible(df) if mode == "number" else df
     buffer = BytesIO()
-    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        out.to_excel(writer, index=False)
-        if _has_formula_text(out):
-            # openpyxl 默认把 "=" 开头的文字写成公式。这里在保存前改回文本，
-            # 否则导出的文件打开后会被 Excel 执行，等于悄悄改了数据。
-            for sheet in writer.book.worksheets:
-                for row in sheet.iter_rows():
-                    for cell in row:
-                        if cell.data_type == "f":
-                            cell.data_type = "s"
+    try:
+        with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+            out.to_excel(writer, index=False)
+            if _has_formula_text(out):
+                # openpyxl 默认把 "=" 开头的文字写成公式。这里在保存前改回文本，
+                # 否则导出的文件打开后会被 Excel 执行，等于悄悄改了数据。
+                for sheet in writer.book.worksheets:
+                    for row in sheet.iter_rows():
+                        for cell in row:
+                            if cell.data_type == "f":
+                                cell.data_type = "s"
+    except IllegalCharacterError as exc:
+        raise TableError(
+            "表格里有 Excel XLSX 不支持的不可打印控制字符；请先清洗这些值，或改用 CSV 导出。",
+            code="xlsx_illegal_character",
+        ) from exc
     return buffer.getvalue()
 
 
