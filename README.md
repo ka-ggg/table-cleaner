@@ -1199,3 +1199,9 @@ XLSX 编号文本/数字开关（v2.0.0）、分块清洗与硬超时（v2.0.0�
 - 改界面文案：`app.py`。判定规则的文字统一从 `cleaning` 引用，避免两处说法不一致。
 - 加新的清洗选项：`CleanOptions` / `ColumnOps` 加字段（保持默认可不做事）→
   `cleaning/transform.py` 实现 → `app.py` 接控件 → 导出签名里带上新字段（否则用户拿到旧文件）→ 补测试。
+
+## 同系列微工具
+
+- [表格拆分/合并](https://ka-ggg.github.io/table-split-merge/)
+- [证件照换底色](https://ka-ggg.github.io/id-photo-bg/)
+- [图片压缩/格式转换](https://ka-ggg.github.io/image-compress/)
