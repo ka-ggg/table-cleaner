@@ -135,9 +135,10 @@ def test_removed_sample_values_are_truncated_and_new_defaults_exact() -> None:
     assert isinstance(tag, str) and len(tag) <= 203 and tag.endswith("...")
 
     assert cleaning.MAX_ZIP_ENTRIES == 256
-    assert cleaning.MAX_XML_ELEMENTS == 500_000
-    assert cleaning.MAX_XML_ATTRIBUTES == 1_500_000
-    assert cleaning.MAX_XML_TEXT_BYTES == 16 * 1024 * 1024
+    assert cleaning.MAX_XML_ELEMENTS == 8_000_000
+    assert cleaning.MAX_XML_ATTRIBUTES == 16_000_000
+    assert cleaning.MAX_XML_TEXT_BYTES == 32 * 1024 * 1024
     assert cleaning.MAX_AUX_ELEMENTS == 100_000
     assert cleaning.MAX_AUX_TEXT_BYTES == 16 * 1024 * 1024
+    assert cleaning.MAX_MANIFEST_BYTES == 512 * 1024
     assert cleaning.MAX_SHEETS == 256

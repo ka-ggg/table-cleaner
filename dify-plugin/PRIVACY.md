@@ -23,12 +23,12 @@ to any third party.
   (`quote` mode; `zwsp` is also available), and XLSX cells beginning with formula characters are
   written as text. No mode disables CSV formula protection.
 - **Limits:** To protect the managed runtime, processing is bounded: files up to 10 MB (declared
-  upload size is checked before download), tables up to 50,000 rows (row-number span <= 50,001),
-  200 columns, 100,000 cell elements/cells, single-cell text and headers up to 32,767
+  upload size is checked before download), tables up to 10,000 rows (row-number span <= 10,001),
+  200 columns, 20,000 cell elements/cells, single-cell text and headers up to 32,767
   characters (computed results up to 100 digits), shared-string expansion up to 32 MB, export
-  payload up to 50 MB, all XML parts aggregated <= 500,000 elements/1,500,000 attributes/16 MB
-  text (aux parts <= 100,000 elements each), at most 256 worksheets, XLSX uncompressed size
-  up to 32 MB, `header_row` 1..10,000, up to 500 rule lines,
+  payload up to 50 MB, non-worksheet XML parts aggregated <= 75,000 elements/110,000 attributes/20 MB
+  text (scaled with limits; manifest parts <= 512 KB each), at most 256 worksheets, XLSX uncompressed size
+  up to 16 MB, `header_row` 1..10,000, up to 500 rule lines,
   parameter input up to 64 KB, report output up to 512 KB, and a 30-second total processing
   timeout. Exceeding a limit returns an English error and no partial output file;
   data is not silently truncated. Preflight is scoped to the selected sheet. Removed-row samples

@@ -69,9 +69,10 @@ MAX_AUX_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_AUX_MB", 16) * _MB
 MAX_SHEETS = _env_int("TABLE_CLEANER_MAX_SHEETS", 256)
 # 包级汇总预算（按 256MB 运行时校准：全部件 XML 元素/属性/文本与 zip 条目数）
 MAX_ZIP_ENTRIES = _env_int("TABLE_CLEANER_MAX_ZIP_ENTRIES", 256)
-MAX_XML_ELEMENTS = _env_int("TABLE_CLEANER_MAX_XML_ELEMENTS", 500_000)
-MAX_XML_ATTRIBUTES = _env_int("TABLE_CLEANER_MAX_XML_ATTRIBUTES", 1_500_000)
-MAX_XML_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_XML_MB", 16) * _MB
+MAX_XML_ELEMENTS = _env_int("TABLE_CLEANER_MAX_XML_ELEMENTS", 8_000_000)
+MAX_XML_ATTRIBUTES = _env_int("TABLE_CLEANER_MAX_XML_ATTRIBUTES", 16_000_000)
+MAX_XML_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_XML_MB", 32) * _MB
+MAX_MANIFEST_BYTES = _env_int("TABLE_CLEANER_MAX_MANIFEST_KB", 512) * 1024
 
 # Excel 格式本身的硬上限（不是本工具的策略，算导出时用）
 EXCEL_MAX_ROWS = 1_048_576
@@ -110,6 +111,10 @@ def _pkg_int(name: str, fallback: int) -> int:
     pkg = __import__(__package__ or "cleaning")
     value = getattr(pkg, name, fallback)
     return value if isinstance(value, int) and value >= 1 else fallback
+
+
+def current_max_manifest_bytes() -> int:
+    return _pkg_int("MAX_MANIFEST_BYTES", MAX_MANIFEST_BYTES)
 
 
 def current_max_zip_entries() -> int:

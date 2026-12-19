@@ -23,8 +23,8 @@ description:
     names, numbers, + - * / // % **, parentheses, round() and abs(). Returns a cleaned file
     (files/blob), an English report (text), and stable JSON: rows_before, rows_after, steps
     (list of key/removed), warnings, sheet_name, export_format, filename, removed_sample.
-    Limits: file size <= 10 MB, rows <= 50000, columns <= 200, cells <= 100000,
-    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, XLSX aux parts bounded, worksheets <= 256, XLSX uncompressed size <= 32 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report <= 512 KB, timeout 30 seconds total.
+    Limits: file size <= 10 MB, rows <= 10000, columns <= 200, cells <= 20000,
+    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, XLSX aux parts bounded, worksheets <= 256, XLSX uncompressed size <= 16 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report <= 512 KB, timeout 30 seconds total.
 parameters:
   - name: file
     type: file

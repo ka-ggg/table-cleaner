@@ -27,10 +27,10 @@ from cleaning import (
 _MB = 1024 * 1024
 PLUGIN_LIMITS = current_limits().with_overrides(
     max_upload_bytes=10 * _MB,
-    max_rows=50_000,
+    max_rows=10_000,
     max_cols=200,
-    max_cells=100_000,
-    max_xlsx_uncompressed_bytes=32 * _MB,
+    max_cells=20_000,
+    max_xlsx_uncompressed_bytes=16 * _MB,
     timeout_seconds=30,
 )
 SAMPLE_LIMIT = 5

@@ -43,11 +43,11 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 ## Limits and supported scope
 
 File size <= 10 MB (declared upload size is rejected before download when available); rows
-<= 50,000; row-number span <= 50,001; columns <= 200; cell elements <= 100,000; single
+<= 10,000; row-number span <= 10,001; columns <= 200; cell elements <= 20,000; single
 cell <= 32,767 characters (headers and renamed columns included); computed results <= 100
-digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; all XLSX XML parts aggregated <= 500,000 elements / 1,500,000 attributes / 16 MB text (aux parts
-<= 100,000 elements each; <= 256 files in package); worksheets <= 256; XLSX uncompressed size
-<= 32 MB; `header_row` 1..10,000; total rule lines across rule parameters
+digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; XLSX non-worksheet XML parts aggregated <= 75,000 elements / 110,000 attributes / 20 MB text
+(scaled with limits; aux parts <= 100,000 elements each; <= 256 files in package); worksheets
+<= 256; XLSX uncompressed size <= 16 MB; manifest parts <= 512 KB each; `header_row` 1..10,000; total rule lines across rule parameters
 <= 500; parameter text <= 64 KB; report output <= 512 KB; processing timeout 30 seconds total
 (preflight, read, clean and export share one deadline). Column refs use Excel's 1-3 letters
 (case-insensitive); duplicate cells/rows in a worksheet are rejected; output cells after
