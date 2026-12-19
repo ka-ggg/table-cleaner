@@ -266,6 +266,6 @@ def test_new_default_limits_are_asserted() -> None:
     assert cleaning.MAX_EXPANDED_BYTES == 32 * 1024 * 1024
     assert cleaning.MAX_EXPORT_BYTES == 50 * 1024 * 1024
     assert cleaning.MAX_SHEETS == 256
-    assert cleaning.MAX_AUX_ELEMENTS == 1_000_000
-    assert cleaning.MAX_AUX_TEXT_BYTES == 32 * 1024 * 1024
+    assert cleaning.MAX_AUX_ELEMENTS == 100_000
+    assert cleaning.MAX_AUX_TEXT_BYTES == 16 * 1024 * 1024
     assert _estimate_csv_shape(_csv("a\n1\n"), "utf-8-sig", ",", 1, limits) == (1, 1)

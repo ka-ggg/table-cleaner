@@ -13,7 +13,7 @@ LLM 生成的代码。
   参数：`file`、`sheet`、`header_row`、`drop_duplicates`、`dedupe_on_columns`、
   `drop_missing_in_columns`、`drop_columns`、`to_number_columns`、`to_date_columns`、
   `rename_columns`、`computed_columns`、`order_columns`、`export_format`
-  （`auto`/`csv`/`xlsx`）、`formula_mode`（`quote`/`zwsp`/`off`）、`number_mode`
+  （`auto`/`csv`/`xlsx`）、`formula_mode`（`quote`/`zwsp`）、`number_mode`
   （`text`/`number`）。列名列表每行一个；改名每行 `旧列名=新列名`；计算列每行
   `新列名=表达式`。
 
@@ -23,15 +23,15 @@ LLM 生成的代码。
 
 ## 限制
 
-文件 ≤ 10 MB（有声明大小时下载前预检）；行 ≤ 100,000（行号跨度 ≤ 100,001）；列 ≤ 1,000；
-单元格元素 ≤ 1,000,000；单格/表头/新列名 ≤ 32,767 字符（超限报错不截断）；计算列结果 ≤ 100 位；
-共享字符串展开 ≤ 32 MB；导出总量 ≤ 50 MB；XLSX 辅助部件（sharedStrings/workbook/styles）
-≤ 1,000,000 元素且 ≤ 32 MB；工作表 ≤ 256 个；XLSX 解压后 ≤ 100 MB；参数总量 ≤ 64 KB；
+文件 ≤ 10 MB（有声明大小时下载前预检）；行 ≤ 50,000（行号跨度 ≤ 50,001）；列 ≤ 200；
+单元格元素 ≤ 100,000；单格/表头/新列名 ≤ 32,767 字符（超限报错不截断）；计算列结果 ≤ 100 位；
+共享字符串展开 ≤ 32 MB；导出总量 ≤ 50 MB；XLSX 全部 XML 部件聚合 ≤ 500,000 元素 / 1,500,000 属性 / 16 MB 文本（辅助部件单项 ≤ 100,000 元素，
+zip 条目 ≤ 256）；工作表 ≤ 256 个；XLSX 解压后 ≤ 32 MB；参数总量 ≤ 64 KB；
 报告输出 ≤ 512 KB；`header_row` 1..10,000；规则总条数 ≤ 500；
 总处理超时 30 秒（预检、读取、清洗、导出共用同一超时）；进程内存声明 256 MB。每次只读取
 一张工作表，预检只针对选中表（自动选表优先有数据行的工作表，找不到才回退只有表头的表）。
 输入仅支持 `.csv` 与 `.xlsx`。支持 GBK/GB18030 CSV 输入，输出为 UTF-8 BOM CSV 或 XLSX。
-CSV 公式防护仅提供 `quote` / `zwsp`（不向 LLM 开放 `off`）。本版本不支持全角数字、
+CSV 公式防护仅提供 `quote` / `zwsp`。本版本不支持全角数字、
 百分号/货币转换、多行合并表头展开。删光所有列会报错；清洗后剩 0 行时返回仅含表头的文件
 并给出明确警告，`inspect_table` 可继续读入该文件。removed_sample 按列血缘保留存活列（同名
 计算/改名列不会带回已删列原值），文本报告转义 Markdown 特殊字符，JSON 保持结构化原值。

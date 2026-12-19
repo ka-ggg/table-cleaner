@@ -18,8 +18,8 @@ description:
     to understand data quality. Returns an English Markdown report (text) and stable JSON:
     rows, cols, columns, missing (per-column missing count), duplicate_rows, suspicious
     (per-column leading_trailing_spaces/formula_like counts), sheet_name, warnings.
-    Limits: file size <= 10 MB, rows <= 100000, columns <= 1000, cells <= 1000000,
-    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, XLSX aux parts bounded, worksheets <= 256, XLSX uncompressed size <= 100 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report <= 512 KB, timeout 30 seconds total. Only single-sheet reading is
+    Limits: file size <= 10 MB, rows <= 50000, columns <= 200, cells <= 100000,
+    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, XLSX aux parts bounded, worksheets <= 256, XLSX uncompressed size <= 32 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report <= 512 KB, timeout 30 seconds total. Only single-sheet reading is
     supported; for XLSX leave sheet empty to auto-select the first non-empty sheet.
 parameters:
   - name: file

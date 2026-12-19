@@ -14,7 +14,9 @@
 from __future__ import annotations
 
 import os
-from typing import NamedTuple
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Iterator, NamedTuple
 
 from .errors import TableError
 
@@ -62,9 +64,14 @@ MAX_EXPANDED_BYTES = _env_int("TABLE_CLEANER_MAX_EXPANDED_MB", 32) * _MB
 # 导出结果的总字节预算（防一次导出吃光内存/返回巨型 blob）
 MAX_EXPORT_BYTES = _env_int("TABLE_CLEANER_MAX_EXPORT_MB", 50) * _MB
 # XLSX 辅助部件（sharedStrings/workbook/styles）的元素/文本/字节预算与工作表数量上限
-MAX_AUX_ELEMENTS = _env_int("TABLE_CLEANER_MAX_AUX_ELEMENTS", 1_000_000)
-MAX_AUX_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_AUX_MB", 32) * _MB
+MAX_AUX_ELEMENTS = _env_int("TABLE_CLEANER_MAX_AUX_ELEMENTS", 100_000)
+MAX_AUX_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_AUX_MB", 16) * _MB
 MAX_SHEETS = _env_int("TABLE_CLEANER_MAX_SHEETS", 256)
+# 包级汇总预算（按 256MB 运行时校准：全部件 XML 元素/属性/文本与 zip 条目数）
+MAX_ZIP_ENTRIES = _env_int("TABLE_CLEANER_MAX_ZIP_ENTRIES", 256)
+MAX_XML_ELEMENTS = _env_int("TABLE_CLEANER_MAX_XML_ELEMENTS", 500_000)
+MAX_XML_ATTRIBUTES = _env_int("TABLE_CLEANER_MAX_XML_ATTRIBUTES", 1_500_000)
+MAX_XML_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_XML_MB", 16) * _MB
 
 # Excel 格式本身的硬上限（不是本工具的策略，算导出时用）
 EXCEL_MAX_ROWS = 1_048_576
@@ -97,6 +104,45 @@ def current_max_export_bytes() -> int:
     pkg = __import__(__package__ or "cleaning")
     value = getattr(pkg, "MAX_EXPORT_BYTES", MAX_EXPORT_BYTES)
     return value if isinstance(value, int) and value >= 1 else MAX_EXPORT_BYTES
+
+
+def _pkg_int(name: str, fallback: int) -> int:
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, name, fallback)
+    return value if isinstance(value, int) and value >= 1 else fallback
+
+
+def current_max_zip_entries() -> int:
+    return _pkg_int("MAX_ZIP_ENTRIES", MAX_ZIP_ENTRIES)
+
+
+def current_max_xml_elements() -> int:
+    return _pkg_int("MAX_XML_ELEMENTS", MAX_XML_ELEMENTS)
+
+
+def current_max_xml_attributes() -> int:
+    return _pkg_int("MAX_XML_ATTRIBUTES", MAX_XML_ATTRIBUTES)
+
+
+def current_max_xml_text_bytes() -> int:
+    return _pkg_int("MAX_XML_TEXT_BYTES", MAX_XML_TEXT_BYTES)
+
+
+_ACTIVE_LIMITS: ContextVar["Limits | None"] = ContextVar("active_limits", default=None)
+
+
+@contextmanager
+def using_limits(limits: "Limits") -> Iterator[None]:
+    token = _ACTIVE_LIMITS.set(limits)
+    try:
+        yield
+    finally:
+        _ACTIVE_LIMITS.reset(token)
+
+
+def active_limits() -> "Limits":
+    current = _ACTIVE_LIMITS.get()
+    return current if current is not None else current_limits()
 
 
 def current_max_aux_elements() -> int:

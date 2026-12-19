@@ -364,7 +364,7 @@ def _looks_like_formula(value: object) -> bool:
         probe = probe[1:]
     if not probe:
         return False
-    if probe[0] in "=@":
+    if probe[0] in "=@＝＠":
         return True
     if probe[0] in "+-":
         return not _PLAIN_NUMBER_RE.fullmatch(probe.strip())

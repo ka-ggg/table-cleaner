@@ -19,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .errors import Deadline, TableError
-from .limits import current_max_cell_chars, header_too_large
+from .limits import active_limits, current_max_cell_chars, header_too_large, raise_shape_limit
 from .notices import Notice
 from .rules import CleanReport, clean_report
 
@@ -284,7 +284,7 @@ def _examples(series: pd.Series, mask: pd.Series, limit: int = 3) -> str:
 # ---------------------------------------------------------------- 计算列
 
 
-def _numeric_column(series: pd.Series, name: str) -> pd.Series:
+def _numeric_column(series: pd.Series, name: str, cache: dict[str, pd.Series] | None = None) -> pd.Series:
     """计算列里引用到的列：一律按 float64 参与运算（和 Excel 一样用双精度）。
 
     为什么不用整数：numpy 的 int64 乘/幂遇到溢出会**静默回绕**（3**100000 得到
@@ -296,7 +296,12 @@ def _numeric_column(series: pd.Series, name: str) -> pd.Series:
     if pd.api.types.is_numeric_dtype(series):
         return series.astype("float64")
     if _is_text_column(series):
-        return numeric_series(series).astype("float64")
+        if cache is not None and name in cache:
+            return cache[name]
+        converted = numeric_series(series).astype("float64")
+        if cache is not None:
+            cache[name] = converted
+        return converted
     raise TableError(
         f"列「{name}」不是数字（可能是日期或布尔值），不能参与计算。",
         code="computed_non_numeric_column",
@@ -304,7 +309,12 @@ def _numeric_column(series: pd.Series, name: str) -> pd.Series:
     )
 
 
-def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> object:
+def _eval_node(
+    node: ast.AST,
+    df: pd.DataFrame,
+    aliases: dict[str, str],
+    cache: dict[str, pd.Series] | None = None,
+) -> object:
     if isinstance(node, ast.Constant):
         if isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
             return node.value
@@ -323,7 +333,7 @@ def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> obje
                 code="computed_unknown_column",
                 params={"name": name},
             )
-        return _numeric_column(df[name], name)
+        return _numeric_column(df[name], name, cache)
     if isinstance(node, ast.BinOp):
         func = _ALLOWED_BINOPS.get(type(node.op))
         if func is None:
@@ -331,9 +341,16 @@ def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> obje
                 "计算表达式只支持 + - * / // % ** 这几种运算，不支持位运算、比较或字符串拼接。",
                 code="computed_unsupported_operator",
             )
-        return func(_eval_node(node.left, df, aliases), _eval_node(node.right, df, aliases))
+        result = func(_eval_node(node.left, df, aliases, cache), _eval_node(node.right, df, aliases, cache))
+        if isinstance(result, int) and not isinstance(result, bool) and result.bit_length() > _MAX_POW_BITS:
+            raise TableError(
+                f"计算表达式中间整数结果太大（超过 {_MAX_POW_BITS} 位），已停止计算以免卡死；请拆成多列或改小数值。",
+                code="computed_result_too_large",
+                params={"bits": result.bit_length(), "limit": _MAX_POW_BITS},
+            )
+        return result
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
-        value = _eval_node(node.operand, df, aliases)
+        value = _eval_node(node.operand, df, aliases, cache)
         return value if isinstance(node.op, ast.UAdd) else -cast(_SupportsNeg, value)
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name) or node.func.id not in _ALLOWED_FUNCS:
@@ -346,7 +363,7 @@ def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> obje
                 "计算表达式里的函数不支持关键字参数，例如 round(金额, 2) 这样写。",
                 code="computed_keyword_args",
             )
-        return _ALLOWED_FUNCS[node.func.id](*[_eval_node(arg, df, aliases) for arg in node.args])
+        return _ALLOWED_FUNCS[node.func.id](*[_eval_node(arg, df, aliases, cache) for arg in node.args])
     raise TableError(
         "计算表达式里有不支持的写法；只允许列名、数字、+ - * / // % ** 和 round()/abs()，"
         "不能写代码、函数定义或访问属性。",
@@ -354,7 +371,7 @@ def _eval_node(node: ast.AST, df: pd.DataFrame, aliases: dict[str, str]) -> obje
     )
 
 
-def safe_eval(expr: str, df: pd.DataFrame) -> pd.Series:
+def safe_eval(expr: str, df: pd.DataFrame, *, cache: dict[str, pd.Series] | None = None) -> pd.Series:
     """安全求值一段算术表达式，返回一列结果（不执行任意代码）。
 
     只接受：数字、列名、+ - * / // % **、括号、round()/abs()。
@@ -405,7 +422,7 @@ def safe_eval(expr: str, df: pd.DataFrame) -> pd.Series:
             code="computed_syntax_error",
             params={"expression": text},
         )
-    value = _eval_node(tree.body, df, aliases)
+    value = _eval_node(tree.body, df, aliases, cache)
     if isinstance(value, pd.Series):
         return value.reindex(df.index)
     return pd.Series(value, index=df.index)
@@ -460,7 +477,13 @@ def add_computed_column(df: pd.DataFrame, name: str, expr: str, notes: list[str]
     return out
 
 
-def _add_computed_column_detailed(df: pd.DataFrame, name: str, expr: str, notices: list[Notice]) -> pd.DataFrame:
+def _add_computed_column_detailed(
+    df: pd.DataFrame,
+    name: str,
+    expr: str,
+    notices: list[Notice],
+    cache: dict[str, pd.Series] | None = None,
+) -> pd.DataFrame:
     if not name:
         notices.append(
             Notice(
@@ -482,7 +505,7 @@ def _add_computed_column_detailed(df: pd.DataFrame, name: str, expr: str, notice
         )
         return df
     try:
-        result = safe_eval(expr, df)
+        result = safe_eval(expr, df, cache=cache)
     except TableError as exc:
         notices.append(
             Notice(
@@ -684,10 +707,14 @@ def _apply_transforms_detailed(
         if mapping:
             out = out.rename(columns=mapping)
 
-    # 4. 计算列（用重命名后的列名）
+    # 4. 计算列（用重命名后的列名）；按中间形状增量校验上限，并缓存列类型转换结果
+    lim = active_limits()
+    numeric_cache: dict[str, pd.Series] = {}
     for name, expr in ops.computed:
         check_deadline()
-        out = _add_computed_column_detailed(out, name, expr, notices)
+        out = _add_computed_column_detailed(out, name, expr, notices, numeric_cache)
+        if out.shape[1] > lim.max_cols or len(out) * out.shape[1] > lim.max_cells:
+            raise_shape_limit(len(out), out.shape[1], "清洗后的表格", limits=lim)
 
     # 5. 列顺序：点名的列在前（保持用户给的顺序），其余按原顺序跟在后面
     if ops.order:

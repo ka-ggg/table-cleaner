@@ -25,7 +25,7 @@ Clean an uploaded `.csv` or `.xlsx` file with explicit rules and return the clea
 Parameters: `file` (required), `sheet`, `header_row`, `drop_duplicates`,
 `dedupe_on_columns`, `drop_missing_in_columns`, `drop_columns`, `to_number_columns`,
 `to_date_columns`, `rename_columns`, `computed_columns`, `order_columns`, `export_format`
-(`auto`/`csv`/`xlsx`), `formula_mode` (`quote`/`zwsp`/`off`), `number_mode` (`text`/`number`).
+(`auto`/`csv`/`xlsx`), `formula_mode` (`quote`/`zwsp`), `number_mode` (`text`/`number`).
 Column-list parameters take one column name per line; `rename_columns` takes `old=new` lines;
 `computed_columns` takes `new=expression` lines.
 
@@ -43,11 +43,11 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 ## Limits and supported scope
 
 File size <= 10 MB (declared upload size is rejected before download when available); rows
-<= 100,000; row-number span <= 100,001; columns <= 1,000; cell elements <= 1,000,000; single
+<= 50,000; row-number span <= 50,001; columns <= 200; cell elements <= 100,000; single
 cell <= 32,767 characters (headers and renamed columns included); computed results <= 100
-digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; XLSX aux parts
-(sharedStrings/workbook/styles) <= 1,000,000 elements and 32 MB text; worksheets <= 256; XLSX
-uncompressed size <= 100 MB; `header_row` 1..10,000; total rule lines across rule parameters
+digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; all XLSX XML parts aggregated <= 500,000 elements / 1,500,000 attributes / 16 MB text (aux parts
+<= 100,000 elements each; <= 256 files in package); worksheets <= 256; XLSX uncompressed size
+<= 32 MB; `header_row` 1..10,000; total rule lines across rule parameters
 <= 500; parameter text <= 64 KB; report output <= 512 KB; processing timeout 30 seconds total
 (preflight, read, clean and export share one deadline). Column refs use Excel's 1-3 letters
 (case-insensitive); duplicate cells/rows in a worksheet are rejected; output cells after
@@ -56,7 +56,7 @@ plugin process memory is declared as 256 MB. Only single-sheet reading is suppor
 preflight only rejects the selected sheet (auto-selection prefers the first sheet with data
 rows, falling back to a header-only sheet only if no data sheet exists). Input must be `.csv`
 or `.xlsx`. GBK/GB18030 CSV input is supported; output is UTF-8 BOM CSV or XLSX. CSV formula
-protection modes are `quote` and `zwsp` (`off` is not exposed to tool callers). Full-width
+protection modes are `quote` and `zwsp` only. Full-width
 digits, percentage/currency conversion, and multi-row merged headers are not supported in this
 version. Dropping every column is an error; if cleaning removes all data rows the tool returns
 a header-only file with an explicit warning, and `inspect_table` can read such files.

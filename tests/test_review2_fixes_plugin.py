@@ -228,7 +228,7 @@ def test_resource_model_bounds_in_plugin(monkeypatch: pytest.MonkeyPatch) -> Non
                     sheet_entry,
                     lambda xml: xml.replace(
                         b"</row>",
-                        b'<c r="B2"><v>1</v></c><c r="C2"><v>1</v></c><c r="D2"><v>1</v></c><c r="E2"><v>1</v></c></row>',
+                        b'<c r="B1"><v>1</v></c><c r="C1"><v>1</v></c><c r="D1"><v>1</v></c><c r="E1"><v>1</v></c></row>',
                         1,
                     ),
                 ),

@@ -168,10 +168,10 @@ def _simple_workbook():
 def test_plugin_default_limits_are_asserted() -> None:
     limits = _adapter.PLUGIN_LIMITS
     assert limits.max_upload_bytes == 10 * 1024 * 1024
-    assert limits.max_rows == 100_000
-    assert limits.max_cols == 1_000
-    assert limits.max_cells == 1_000_000
-    assert limits.max_xlsx_uncompressed_bytes == 100 * 1024 * 1024
+    assert limits.max_rows == 50_000
+    assert limits.max_cols == 200
+    assert limits.max_cells == 100_000
+    assert limits.max_xlsx_uncompressed_bytes == 32 * 1024 * 1024
     assert limits.timeout_seconds == 30
     assert _adapter.MAX_RULE_ENTRIES == 500
     assert _adapter.MAX_HEADER_ROW == 10_000

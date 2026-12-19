@@ -15,7 +15,7 @@ import pandas as pd
 from .errors import Deadline, TableError
 from .export import timestamped_name, to_csv_bytes, to_xlsx_bytes
 from .io import load_table
-from .limits import Limits, current_limits, raise_shape_limit
+from .limits import Limits, current_limits, raise_shape_limit, using_limits
 from .notices import STEP_KEYS, Notice
 from .rules import find_missing, find_suspicious, summarize
 from .templates import normalize_rules
@@ -91,6 +91,9 @@ def options_from_rules(rules: Mapping[str, object]) -> CleanOptions:
     )
 
 
+_SAMPLE_VALUE_MAX_CHARS = 200
+
+
 def _sample_value(value: object) -> object:
     if value is None:
         return None
@@ -99,7 +102,10 @@ def _sample_value(value: object) -> object:
             return None
     except (TypeError, ValueError):
         pass
-    return str(value)
+    text = str(value)
+    if len(text) > _SAMPLE_VALUE_MAX_CHARS:
+        return text[:_SAMPLE_VALUE_MAX_CHARS] + "..."
+    return text
 
 
 def _surviving_columns(columns: Iterable[object], ops: ColumnOps) -> dict[str, str]:
@@ -205,8 +211,10 @@ def clean_bytes(
         deadline=deadline,
     )
     deadline.check("清洗")
-    report = clean_table(loaded.df, options, sample=sample, deadline=deadline, engine=engine)
-    raise_shape_limit(len(report.df), report.df.shape[1], "清洗后的表格", limits=limits or current_limits())
+    lim = limits or current_limits()
+    with using_limits(lim):
+        report = clean_table(loaded.df, options, sample=sample, deadline=deadline, engine=engine)
+    raise_shape_limit(len(report.df), report.df.shape[1], "清洗后的表格", limits=lim)
     deadline.check("导出")
     if fmt == "xlsx":
         content = to_xlsx_bytes(report.df, number_mode=number_mode)

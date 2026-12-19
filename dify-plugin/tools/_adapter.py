@@ -27,10 +27,10 @@ from cleaning import (
 _MB = 1024 * 1024
 PLUGIN_LIMITS = current_limits().with_overrides(
     max_upload_bytes=10 * _MB,
-    max_rows=100_000,
-    max_cols=1_000,
-    max_cells=1_000_000,
-    max_xlsx_uncompressed_bytes=100 * _MB,
+    max_rows=50_000,
+    max_cols=200,
+    max_cells=100_000,
+    max_xlsx_uncompressed_bytes=32 * _MB,
     timeout_seconds=30,
 )
 SAMPLE_LIMIT = 5
@@ -39,6 +39,7 @@ MAX_HEADER_ROW = 10_000
 MAX_RULE_ENTRIES = 500
 MAX_PARAM_CHARS = 64_000
 MAX_REPORT_BYTES = 512 * 1024
+MAX_ERROR_CHARS = 2_000
 
 INSPECT_PARAMS = frozenset({"file", "sheet", "header_row"})
 CLEAN_PARAMS = frozenset(
@@ -88,6 +89,8 @@ class PluginError(Exception):
     """User-facing English parameter/processing error with a stable code."""
 
     def __init__(self, message: str, *, code: str = "invalid_parameter") -> None:
+        if len(message) > MAX_ERROR_CHARS:
+            message = message[: MAX_ERROR_CHARS - 3] + "..."
         super().__init__(message)
         self.message = message
         self.code = code
@@ -450,8 +453,12 @@ _ERROR_MESSAGES: dict[str, Any] = {
         f"{p.get('limit_letters', 3)} letters."
     ),
     "duplicate_cell_ref": lambda p: (
-        f"A worksheet repeats the same cell coordinate (row {p.get('row', 0)}, column {p.get('col', 0)}). "
-        "Re-save the workbook in Excel and try again."
+        f"A worksheet repeats the same cell coordinate or has a mismatched row reference "
+        f"(row {p.get('row', 0)}, column {p.get('col', 0)}). Re-save the workbook in Excel and try again."
+    ),
+    "xlsx_unsupported_part": lambda p: (
+        f"The XLSX package uses an unsupported or non-standard part ({p.get('part', '')}: {p.get('reason', '')}). "
+        "Re-save the file in Excel and try again."
     ),
 }
 
