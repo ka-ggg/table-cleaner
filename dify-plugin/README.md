@@ -44,10 +44,14 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 
 File size <= 10 MB (declared upload size is rejected before download when available); rows
 <= 100,000; row-number span <= 100,001; columns <= 1,000; cell elements <= 1,000,000; single
-cell <= 32,767 characters (headers and renamed columns included); shared-string/inline text
-expansion <= 32 MB; export payload <= 50 MB; XLSX uncompressed size <= 100 MB; `header_row`
-1..10,000; total rule lines across rule parameters <= 500; processing timeout 30 seconds total
-(preflight, read, clean and export share one deadline). Files are processed in memory and the
+cell <= 32,767 characters (headers and renamed columns included); computed results <= 100
+digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; XLSX aux parts
+(sharedStrings/workbook/styles) <= 1,000,000 elements and 32 MB text; worksheets <= 256; XLSX
+uncompressed size <= 100 MB; `header_row` 1..10,000; total rule lines across rule parameters
+<= 500; parameter text <= 64 KB; report output <= 512 KB; processing timeout 30 seconds total
+(preflight, read, clean and export share one deadline). Column refs use Excel's 1-3 letters
+(case-insensitive); duplicate cells/rows in a worksheet are rejected; output cells after
+computed columns are re-checked against the cell limit. Files are processed in memory and the
 plugin process memory is declared as 256 MB. Only single-sheet reading is supported per call;
 preflight only rejects the selected sheet (auto-selection prefers the first sheet with data
 rows, falling back to a header-only sheet only if no data sheet exists). Input must be `.csv`

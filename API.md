@@ -22,7 +22,7 @@
 | 名字 | 用途 |
 | --- | --- |
 | `__version__` | 包版本字符串，当前 `2.5.0` |
-| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_CELL_CHARS` / `MAX_EXPANDED_BYTES` / `MAX_EXPORT_BYTES` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖（单格/表头上限 32767 不截断，共享字符串展开 32MB，导出总量 50MB） |
+| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_CELL_CHARS` / `MAX_EXPANDED_BYTES` / `MAX_EXPORT_BYTES` / `MAX_AUX_ELEMENTS` / `MAX_AUX_TEXT_BYTES` / `MAX_SHEETS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖（单格/表头 32767 不截断、共享字符串展开 32MB、导出总量 50MB、辅助部件 100 万元素/32MB、工作表 256 个） |
 | `API_MAX_JOBS` / `API_MAX_BODY_BYTES` / `API_READ_TIMEOUT_SECONDS` | 本地 HTTP API 雏形的内存任务数、请求体上限、正文读取超时 |
 | `EXCEL_MAX_ROWS` / `EXCEL_MAX_COLS` | Excel 格式硬上限，导出时使用 |
 | `CHUNK_ROWS` / `CHUNK_THRESHOLD_ROWS` / `DEFAULT_TIMEOUT_SECONDS` | 分块与硬超时默认值 |
@@ -112,7 +112,7 @@
 
 ### 8.2 错误 code 与安全边界（v2.5.0+）
 
-- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`timeout`（总超时，含预检/读取/清洗/导出）等。
+- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`duplicate_sheet_names` / `limit_sheets`（重名工作表/工作表数上限）、`xlsx_aux_too_large`（sharedStrings/workbook/styles 元素/文本/字节预算）、`invalid_column_ref` / `duplicate_cell_ref`（>3 字母列引用、同坐标/同行重复）、`computed_result_too_large`（计算列结果 >100 位）、`timeout`（总超时，含检查末端与导出）等；CSV 预检逐记录统计最大列数（宽行早停）；清理后按最终行列再次校验列数/单元格上限；导出预算按所有列实际字符串化 UTF-8 字节计，并支持重复列名。
 - XLSX 预检覆盖无 `r` 属性单元格、稀疏行号跨度、单元格元素总数、单格长度与共享字符串引用展开字节；预检按选中表范围进行（自动选表优先有数据行的工作表，只有表头表仅作回退），未引用共享字符串/未选表的超长格不会拖死正常表。
 | `render_report(result)` | 把 `CleanResult` / `InspectResult` 渲染成终端/Markdown 可读文本 |
 | `options_from_rules(rules)` | 模板规则字典 → `CleanOptions` |

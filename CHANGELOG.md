@@ -44,6 +44,13 @@
 - 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
 - sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
 
+### 修复（PR #26 第三轮复审资源模型与边界）
+
+- CSV 宽行：`_estimate_csv_shape` 逐记录统计最大列数并超限早停，50 万逗号宽行在进入 pandas 前拒绝。
+- XLSX 资源模型：工作表重名拒绝；sharedStrings/workbook/styles 增加元素数/文本字节/文件字节预算；工作表数量上限 256；行号跨度、元素总数、共享字符串展开字节按选中表计数；超 3 字母列引用拒绝；小写引用统一按大写解析；同坐标/同行重复单元格拒绝；自动选表按真实内容行判断（空白行不再骗过）；核心 `scan_part` 缺省加载 sharedStrings。
+- 计算列与导出：结果位数上限 100 位（超限作为可继续警告跳过）；`clean_bytes` 校验清洗后总列数/单元格数；导出预算按所有列实际字符串化字节计算；`to_csv_bytes`/`to_xlsx_bytes` 按列位置处理重复列名（不再 TypeError）。
+- 边界与次要：`inspect_bytes` 与 `load_table` 末端检查总超时；插件参数总量 64KB 与报告输出 512KB 预算；规则计数在解析期逐条生效；`parse_names` 保留全角 `＝`；`parse_pairs` 全角/半角优先级一致；计算列别名占位符避免与真实列名碰撞；改名同源重复给出警告并只采用第一条；公式防护字符集覆盖垂直制表符/全角空格/NUL 等前导可忽略字符；同步脚本拒绝 source 符号链接及 source 内目标；`formula_mode=off` 按规格移除，仅保留 `quote`/`zwsp`（核心 API 兼容保留 off）；补限额/超时默认值断言。
+
 ## [2.5.0] — 2026-11-21
 
 > 交互与发现性版本：**清洗语义、默认值、上限、公共 API、引擎与 DSL 均未变**，CLI / HTTP API /

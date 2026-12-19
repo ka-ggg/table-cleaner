@@ -224,7 +224,13 @@ def test_resource_model_bounds_in_plugin(monkeypatch: pytest.MonkeyPatch) -> Non
             "file": FakeFile(
                 "cells.xlsx",
                 _mutate_xlsx(
-                    base, sheet_entry, lambda xml: xml.replace(b"</row>", b'<c r="A2"><v>1</v></c>' * 4 + b"</row>", 1)
+                    base,
+                    sheet_entry,
+                    lambda xml: xml.replace(
+                        b"</row>",
+                        b'<c r="B2"><v>1</v></c><c r="C2"><v>1</v></c><c r="D2"><v>1</v></c><c r="E2"><v>1</v></c></row>',
+                        1,
+                    ),
                 ),
             ),
             "sheet": "Sheet1",

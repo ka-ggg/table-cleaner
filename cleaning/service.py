@@ -15,7 +15,7 @@ import pandas as pd
 from .errors import Deadline, TableError
 from .export import timestamped_name, to_csv_bytes, to_xlsx_bytes
 from .io import load_table
-from .limits import Limits
+from .limits import Limits, current_limits, raise_shape_limit
 from .notices import STEP_KEYS, Notice
 from .rules import find_missing, find_suspicious, summarize
 from .templates import normalize_rules
@@ -113,8 +113,12 @@ def _surviving_columns(columns: Iterable[object], ops: ColumnOps) -> dict[str, s
         identity.pop(str(dropped), None)
     rename_map: dict[str, str] = {}
     targets: set[str] = set()
+    seen_old: set[str] = set()
     for old, new in ops.rename:
         old_s, new_s = str(old), str(new)
+        if old_s in seen_old:
+            continue
+        seen_old.add(old_s)
         if old_s not in identity:
             continue
         if new_s in identity and new_s != old_s:
@@ -202,6 +206,7 @@ def clean_bytes(
     )
     deadline.check("清洗")
     report = clean_table(loaded.df, options, sample=sample, deadline=deadline, engine=engine)
+    raise_shape_limit(len(report.df), report.df.shape[1], "清洗后的表格", limits=limits or current_limits())
     deadline.check("导出")
     if fmt == "xlsx":
         content = to_xlsx_bytes(report.df, number_mode=number_mode)
@@ -240,6 +245,7 @@ def inspect_bytes(
 
     ``sheet`` 只对 XLSX 有效（默认自动选第一张非空表），默认行为不变。
     """
+    deadline = Deadline(timeout)
     loaded = load_table(
         filename,
         data,
@@ -248,14 +254,16 @@ def inspect_bytes(
         timeout=timeout,
         limits=limits,
         allow_empty=allow_empty,
+        deadline=deadline,
     )
+    deadline.check("检查")
     counts = summarize(loaded.df)
     missing = {str(column): int(count) for column, count in find_missing(loaded.df).items()}
     suspicious = {
         str(column): {str(issue): int(count) for issue, count in issues.items()}
         for column, issues in find_suspicious(loaded.df).items()
     }
-    return InspectResult(
+    result = InspectResult(
         filename=filename,
         rows=int(counts["行数"]),
         cols=int(counts["列数"]),
@@ -267,6 +275,8 @@ def inspect_bytes(
         sheet_name=loaded.sheet_name,
         load_notice_items=tuple(loaded.notice_items),
     )
+    deadline.check("检查")
+    return result
 
 
 def _render_clean_report(result: CleanResult) -> str:

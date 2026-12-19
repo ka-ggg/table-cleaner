@@ -7,6 +7,7 @@ free-text messages.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -36,6 +37,8 @@ SAMPLE_LIMIT = 5
 MAX_EXPRESSION_CHARS = 200
 MAX_HEADER_ROW = 10_000
 MAX_RULE_ENTRIES = 500
+MAX_PARAM_CHARS = 64_000
+MAX_REPORT_BYTES = 512 * 1024
 
 INSPECT_PARAMS = frozenset({"file", "sheet", "header_row"})
 CLEAN_PARAMS = frozenset(
@@ -102,6 +105,25 @@ class CleanOutput:
 
 
 # ---------------------------------------------------------------- Parameter parsing
+
+
+def _check_param_budget(parameters: dict[str, Any]) -> None:
+    total = sum(len(value.encode("utf-8")) for value in parameters.values() if isinstance(value, str))
+    if total > MAX_PARAM_CHARS:
+        raise PluginError(
+            f"Parameter input is too large ({total:,} bytes; limit {MAX_PARAM_CHARS:,} bytes). "
+            "Reduce rule lines or shorten column lists."
+        )
+
+
+def _ensure_report_budget(text: str, payload: dict[str, Any]) -> None:
+    total = len(text.encode("utf-8")) + len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    if total > MAX_REPORT_BYTES:
+        raise PluginError(
+            f"The generated report is too large ({total:,} bytes; limit {MAX_REPORT_BYTES:,} bytes). "
+            "Reduce columns, rule lines, or warnings.",
+            code="report_too_large",
+        )
 
 
 def _reject_unknown(parameters: dict[str, Any], allowed: frozenset[str]) -> None:
@@ -298,6 +320,15 @@ def _english_limit_reason(code: str, params: dict[str, Any]) -> str | None:
         )
     if code == "header_too_large":
         return f"a header has {params.get('length', 0):,} characters, exceeding the limit of {params.get('limit', 0):,}"
+    if code == "duplicate_cell_ref":
+        return f"a cell coordinate is repeated (row {params.get('row', 0)}, column {params.get('col', 0)})"
+    if code == "invalid_column_ref":
+        return f"an invalid column reference appears ({params.get('ref', '')})"
+    if code == "xlsx_aux_too_large":
+        return (
+            f"auxiliary part {params.get('part', '')} exceeds its budget "
+            f"({params.get('kind', '')} {params.get('value', 0):,}; limit {params.get('limit', 0):,})"
+        )
     return None
 
 
@@ -402,6 +433,26 @@ _ERROR_MESSAGES: dict[str, Any] = {
         f"Cell text expands to about {p.get('bytes', 0):,} bytes (shared-string references), exceeding the "
         f"limit of {p.get('limit', 0):,} bytes. Split the file."
     ),
+    "duplicate_sheet_names": lambda p: (
+        f"The workbook has duplicate worksheet names: {', '.join(str(name) for name in p.get('sheets', []))}. "
+        "Rename them uniquely and try again."
+    ),
+    "xlsx_aux_too_large": lambda p: (
+        f"An XLSX auxiliary part ({p.get('part', '')}) exceeds its budget "
+        f"({p.get('kind', '')} {p.get('value', 0):,}; limit {p.get('limit', 0):,}). "
+        "Re-save the workbook in Excel or split it."
+    ),
+    "limit_sheets": lambda p: (
+        f"The workbook has {p.get('sheets', 0):,} worksheets, exceeding the limit of {p.get('limit', 0):,}."
+    ),
+    "invalid_column_ref": lambda p: (
+        f"A worksheet contains an invalid column reference ({p.get('ref', '')}); Excel column letters allow at most "
+        f"{p.get('limit_letters', 3)} letters."
+    ),
+    "duplicate_cell_ref": lambda p: (
+        f"A worksheet repeats the same cell coordinate (row {p.get('row', 0)}, column {p.get('col', 0)}). "
+        "Re-save the workbook in Excel and try again."
+    ),
 }
 
 
@@ -453,6 +504,8 @@ def _computed_reason(code: str, params: dict[str, Any]) -> str:
         return "round() digits must be between -30 and 30"
     if code == "computed_evaluation_error":
         return "the expression could not be evaluated; check that referenced columns are numeric and avoid division by zero"
+    if code == "computed_result_too_large":
+        return "the result has too many digits; simplify the expression or split it into multiple columns"
     return "the expression could not be evaluated"
 
 
@@ -740,6 +793,7 @@ def clean_payload(result: Any, output_name: str, formula_mode: str) -> dict[str,
 def inspect_table(tool_parameters: dict[str, Any]) -> tuple[str, dict[str, Any]]:
     parameters = dict(tool_parameters or {})
     _reject_unknown(parameters, INSPECT_PARAMS)
+    _check_param_budget(parameters)
     filename, data = _read_upload_file(parameters.get("file"))
     sheet = _parse_sheet(parameters, filename)
     header_row = _parse_header_row(parameters)
@@ -755,12 +809,16 @@ def inspect_table(tool_parameters: dict[str, Any]) -> tuple[str, dict[str, Any]]
         )
     except TableError as exc:
         raise PluginError(error_message(exc), code=exc.code) from None
-    return render_inspect_report(result), inspect_payload(result)
+    text = render_inspect_report(result)
+    payload = inspect_payload(result)
+    _ensure_report_budget(text, payload)
+    return text, payload
 
 
 def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
     parameters = dict(tool_parameters or {})
     _reject_unknown(parameters, CLEAN_PARAMS)
+    _check_param_budget(parameters)
     filename, data = _read_upload_file(parameters.get("file"))
     sheet = _parse_sheet(parameters, filename)
     header_row = _parse_header_row(parameters)
@@ -810,9 +868,12 @@ def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
         raise PluginError(error_message(exc), code=exc.code) from None
 
     output_name = output_filename(filename, export_format)
+    text = render_clean_report(result, output_name, formula_mode)
+    payload = clean_payload(result, output_name, formula_mode)
+    _ensure_report_budget(text, payload)
     return CleanOutput(
-        text=render_clean_report(result, output_name, formula_mode),
-        payload=clean_payload(result, output_name, formula_mode),
+        text=text,
+        payload=payload,
         blob=result.data,
         mime_type=MIME_TYPES[export_format],
         filename=output_name,

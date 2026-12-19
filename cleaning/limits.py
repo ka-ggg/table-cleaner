@@ -61,6 +61,10 @@ MAX_CELL_CHARS = _env_int("TABLE_CLEANER_MAX_CELL_CHARS", 32_767)
 MAX_EXPANDED_BYTES = _env_int("TABLE_CLEANER_MAX_EXPANDED_MB", 32) * _MB
 # 导出结果的总字节预算（防一次导出吃光内存/返回巨型 blob）
 MAX_EXPORT_BYTES = _env_int("TABLE_CLEANER_MAX_EXPORT_MB", 50) * _MB
+# XLSX 辅助部件（sharedStrings/workbook/styles）的元素/文本/字节预算与工作表数量上限
+MAX_AUX_ELEMENTS = _env_int("TABLE_CLEANER_MAX_AUX_ELEMENTS", 1_000_000)
+MAX_AUX_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_AUX_MB", 32) * _MB
+MAX_SHEETS = _env_int("TABLE_CLEANER_MAX_SHEETS", 256)
 
 # Excel 格式本身的硬上限（不是本工具的策略，算导出时用）
 EXCEL_MAX_ROWS = 1_048_576
@@ -93,6 +97,24 @@ def current_max_export_bytes() -> int:
     pkg = __import__(__package__ or "cleaning")
     value = getattr(pkg, "MAX_EXPORT_BYTES", MAX_EXPORT_BYTES)
     return value if isinstance(value, int) and value >= 1 else MAX_EXPORT_BYTES
+
+
+def current_max_aux_elements() -> int:
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, "MAX_AUX_ELEMENTS", MAX_AUX_ELEMENTS)
+    return value if isinstance(value, int) and value >= 1 else MAX_AUX_ELEMENTS
+
+
+def current_max_aux_text_bytes() -> int:
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, "MAX_AUX_TEXT_BYTES", MAX_AUX_TEXT_BYTES)
+    return value if isinstance(value, int) and value >= 1 else MAX_AUX_TEXT_BYTES
+
+
+def current_max_sheets() -> int:
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, "MAX_SHEETS", MAX_SHEETS)
+    return value if isinstance(value, int) and value >= 1 else MAX_SHEETS
 
 
 def header_too_large(length: int, limit: int | None = None) -> TableError:

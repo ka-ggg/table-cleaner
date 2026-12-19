@@ -25,9 +25,11 @@ to any third party.
 - **Limits:** To protect the managed runtime, processing is bounded: files up to 10 MB (declared
   upload size is checked before download), tables up to 100,000 rows (row-number span <= 100,001),
   1,000 columns, 1,000,000 cell elements/cells, single-cell text and headers up to 32,767
-  characters, shared-string expansion up to 32 MB, export payload up to 50 MB, XLSX uncompressed
-  size up to 100 MB, `header_row` 1..10,000, up to 500 rule lines, and a 30-second total
-  processing timeout. Exceeding a limit returns an English error and no partial output file;
+  characters (computed results up to 100 digits), shared-string expansion up to 32 MB, export
+  payload up to 50 MB, XLSX auxiliary parts up to 1,000,000 elements/32 MB, at most 256
+  worksheets, XLSX uncompressed size up to 100 MB, `header_row` 1..10,000, up to 500 rule lines,
+  parameter input up to 64 KB, report output up to 512 KB, and a 30-second total processing
+  timeout. Exceeding a limit returns an English error and no partial output file;
   data is not silently truncated. Preflight is scoped to the selected sheet. Removed-row samples
   follow column lineage (deleted columns never leak, even if a computed/renamed column reuses the
   name) and warnings do not include original cell values in conversion failures.

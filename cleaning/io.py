@@ -139,8 +139,11 @@ def load_table(
 
     deadline = deadline if deadline is not None else Deadline(timeout)
     if name.endswith(".csv"):
-        return _read_csv(data, header_row, deadline, lim, allow_empty=allow_empty)
-    return _read_xlsx(data, sheet, header_row, deadline, lim, allow_empty=allow_empty)
+        loaded = _read_csv(data, header_row, deadline, lim, allow_empty=allow_empty)
+    else:
+        loaded = _read_xlsx(data, sheet, header_row, deadline, lim, allow_empty=allow_empty)
+    deadline.check("读取")
+    return loaded
 
 
 # ---------------------------------------------------------------- CSV
@@ -185,12 +188,19 @@ def _estimate_csv_shape(
     except csv.Error:
         return None  # 引号坏掉的文件交给 read_csv 报「格式无法解析」
     cols = max(len(header), 1)
+    if cols > lim.max_cols:
+        return 0, cols  # 表头本身超列数上限，直接交给 check_shape_limits
     total = 1
     try:
-        for index, _ in enumerate(reader, 1):
+        for index, record in enumerate(reader, 1):
             total += 1
+            record_cols = len(record)
+            if record_cols > cols:
+                cols = record_cols
+                if cols > lim.max_cols:
+                    break  # 宽行早停：已足够判定列数超限，不进入 pandas
             if total > lim.max_rows + header_row:
-                break  # 早停：已足够判定超限
+                break  # 早停：已足够判定行数超限
             if deadline is not None and index % 20000 == 0:
                 deadline.check("预检 CSV 行列数")
     except csv.Error:

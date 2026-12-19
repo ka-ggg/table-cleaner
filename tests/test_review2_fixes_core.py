@@ -168,7 +168,8 @@ def test_preflight_row_span_cell_elements_and_shared_string_expansion(monkeypatc
     monkeypatch.setattr(cleaning, "MAX_CELLS", 3)
 
     def duplicated_cells(xml: bytes) -> bytes:
-        return xml.replace(b"</row>", b'<c r="A2"><v>1</v></c>' * 4 + b"</row>", 1)
+        extra = b"".join(f'<c r="{col}2"><v>1</v></c>'.encode() for col in ("B", "C", "D", "E"))
+        return xml.replace(b"</row>", extra + b"</row>", 1)
 
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("cells.xlsx", _mutate_xlsx(base, sheet_entry, duplicated_cells), sheet="Sheet1")

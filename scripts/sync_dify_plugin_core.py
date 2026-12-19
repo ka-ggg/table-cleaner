@@ -107,6 +107,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dest", type=Path, default=REPO_ROOT / "dify-plugin" / "cleaning")
     parser.add_argument("--check", action="store_true", help="only verify that dest matches source")
     args = parser.parse_args(argv)
+    for part in (args.source, *args.source.parents):
+        if part.is_symlink():
+            print(f"Refusing to use a source path containing a symlink: {part}", file=sys.stderr)
+            return 2
     source = args.source.resolve()
     if not source.is_dir():
         print(f"Source directory not found: {source}", file=sys.stderr)

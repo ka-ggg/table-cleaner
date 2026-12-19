@@ -359,7 +359,9 @@ def _looks_like_formula(value: object) -> bool:
     """
     if not isinstance(value, str) or not value:
         return False
-    probe = value.lstrip(_INVISIBLE + " \t\r\n")
+    probe = value
+    while probe and (probe[0] in _INVISIBLE or probe[0].isspace() or ord(probe[0]) < 32 or ord(probe[0]) == 127):
+        probe = probe[1:]
     if not probe:
         return False
     if probe[0] in "=@":

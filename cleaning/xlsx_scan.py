@@ -19,8 +19,11 @@ from .limits import (
     Limits,
     check_shape_limits,
     current_limits,
+    current_max_aux_elements,
+    current_max_aux_text_bytes,
     current_max_cell_chars,
     current_max_expanded_bytes,
+    current_max_sheets,
     raise_shape_limit,
 )
 
@@ -29,8 +32,7 @@ XLSX_ONE_SHEET_HINT = (
 )
 
 _MERGE_RE = re.compile(rb'<mergeCell\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"')
-_COL_PREFIX_RE = re.compile(r"([A-Z]+)")
-_REF_RE = re.compile(r"([A-Z]+)(\d+)")
+_REF_RE = re.compile(r"([A-Za-z]+)(\d+)")
 _STREAM_CHUNK = 1 << 16
 _MERGE_TAIL = 128  # 合并单元格标签不会超过这个长度，够跨块匹配
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -65,6 +67,49 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+def _aux_too_large(part: str, kind: str, value: int, limit: int) -> TableError:
+    return TableError(
+        f"XLSX 辅助部件「{part}」超过预算（{kind} {value:,}，上限 {limit:,}）；请用 Excel 重新保存或拆分文件。",
+        code="xlsx_aux_too_large",
+        params={"part": part, "kind": kind, "value": value, "limit": limit},
+    )
+
+
+def _scan_aux_part(archive: zipfile.ZipFile, part: str, deadline: Deadline | None = None) -> None:
+    """扫描 workbook/styles 等辅助部件：限制元素数、文本字节数与解压字节数。"""
+    if part not in archive.namelist():
+        return
+    limit_bytes = current_max_aux_text_bytes()
+    limit_elements = current_max_aux_elements()
+    info = archive.getinfo(part)
+    if info.file_size > limit_bytes:
+        raise _aux_too_large(part, "bytes", info.file_size, limit_bytes)
+    elements = 0
+    text_bytes = 0
+    events = 0
+    try:
+        with archive.open(part) as stream:
+            for event, elem in ET.iterparse(stream, events=("start", "end")):
+                if event == "start":
+                    elements += 1
+                    if elements > limit_elements:
+                        raise _aux_too_large(part, "elements", elements, limit_elements)
+                else:
+                    if elem.text:
+                        text_bytes += len(elem.text.encode("utf-8"))
+                        if text_bytes > limit_bytes:
+                            raise _aux_too_large(part, "text_bytes", text_bytes, limit_bytes)
+                    elem.clear()
+                events += 1
+                if deadline is not None and events % 20000 == 0:
+                    deadline.check("预检 XLSX")
+    except ET.ParseError as exc:
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
+
+
 def _read_shared_strings(archive: zipfile.ZipFile, deadline: Deadline | None = None) -> tuple[array, array]:
     """只记录每条共享字符串的字符数与 UTF-8 字节数（不保留文本内容）。
 
@@ -76,6 +121,13 @@ def _read_shared_strings(archive: zipfile.ZipFile, deadline: Deadline | None = N
     name = "xl/sharedStrings.xml"
     if name not in archive.namelist():
         return chars, byte_lens
+    limit_elements = current_max_aux_elements()
+    limit_bytes = current_max_aux_text_bytes()
+    info = archive.getinfo(name)
+    if info.file_size > limit_bytes:
+        raise _aux_too_large(name, "bytes", info.file_size, limit_bytes)
+    elements = 0
+    text_bytes = 0
     try:
         with archive.open(name) as stream:
             si_chars = 0
@@ -84,14 +136,21 @@ def _read_shared_strings(archive: zipfile.ZipFile, deadline: Deadline | None = N
             for event, elem in ET.iterparse(stream, events=("start", "end")):
                 tag = _local(elem.tag)
                 if event == "start":
+                    elements += 1
+                    if elements > limit_elements:
+                        raise _aux_too_large(name, "elements", elements, limit_elements)
                     if tag == "si":
                         si_chars = 0
                         si_bytes = 0
                 else:
                     if tag == "t":
                         text = elem.text or ""
+                        byte_count = len(text.encode("utf-8"))
                         si_chars += len(text)
-                        si_bytes += len(text.encode("utf-8"))
+                        si_bytes += byte_count
+                        text_bytes += byte_count
+                        if text_bytes > limit_bytes:
+                            raise _aux_too_large(name, "text_bytes", text_bytes, limit_bytes)
                     elif tag == "si":
                         chars.append(min(si_chars, 0xFFFFFFFF))
                         byte_lens.append(min(si_bytes, 0xFFFFFFFF))
@@ -134,7 +193,7 @@ def check_xlsx_uncompressed_size(data: bytes, limits: Limits | None = None) -> N
         )
 
 
-def scan_xlsx_sheet(
+def _scan_xlsx_sheet_stats(
     stream,
     source: str,
     hint: str = "",
@@ -142,7 +201,7 @@ def scan_xlsx_sheet(
     header_rows: int = 1,
     deadline: Deadline | None = None,
     shared: tuple[array, array] | None = None,
-):
+) -> tuple[int, int, int]:
     """流式扫工作表 XML：真实行数/列号、行号跨度、元素总数、单格长度与引用展开字节。
 
     - 列号：有 ``r`` 属性按引用，无 ``r`` 属性按同行顺序位置累计（OOXML 缺省语义）。
@@ -168,11 +227,25 @@ def scan_xlsx_sheet(
     cell_chars = 0
     cell_bytes = 0
     events = 0
+    row_seen_cols: set[int] = set()
+    row_has_content = False
+    data_content_rows = 0
+    seen_row_numbers: set[int] = set()
 
-    def track_row_index(row_number: int) -> None:
+    def track_row_text(text_value: str) -> int:
         nonlocal max_row_seen
+        digits = text_value.strip()
+        if not digits.isdigit() or len(digits) > 7:
+            raise TableError(
+                f"{source}的行号引用「{text_value[:20]}」超过上限（最多 {row_limit:,} 行）；"
+                "请删除空白行或拆分后再上传。",
+                code="limit_row_span",
+                params={"row": row_limit + 1, "limit": row_limit},
+            )
+        row_number = int(digits)
         if row_number > max_row_seen:
             max_row_seen = row_number
+        return row_number
 
     try:
         for event, elem in ET.iterparse(stream, events=("start", "end")):
@@ -182,9 +255,18 @@ def scan_xlsx_sheet(
                     rows += 1
                     row_cells = 0
                     row_max = 0
+                    row_seen_cols = set()
+                    row_has_content = False
                     row_ref = elem.get("r")
-                    if row_ref and row_ref.isdigit():
-                        track_row_index(int(row_ref))
+                    if row_ref:
+                        row_number = track_row_text(row_ref)
+                        if row_number in seen_row_numbers:
+                            raise TableError(
+                                f"{source}里重复出现第 {row_number} 行；请用 Excel 重新保存后再上传。",
+                                code="duplicate_cell_ref",
+                                params={"row": row_number, "col": 0},
+                            )
+                        seen_row_numbers.add(row_number)
                 elif tag == "c":
                     elements += 1
                     if elements > lim.max_cells:
@@ -199,13 +281,32 @@ def scan_xlsx_sheet(
                             },
                         )
                     ref = elem.get("r")
-                    if ref:
-                        match = _REF_RE.fullmatch(ref)
-                        if match:
-                            row_cells = _col_to_number(match.group(1))
-                            track_row_index(int(match.group(2)))
+                    if ref is not None:
+                        match = _REF_RE.fullmatch(ref.strip())
+                        if not match:
+                            raise TableError(
+                                f"{source}里出现非法单元格引用「{ref[:16]}」；请用 Excel 重新保存后再上传。",
+                                code="xlsx_corrupt",
+                            )
+                        letters = match.group(1)
+                        if len(letters) > 3:
+                            raise TableError(
+                                f"{source}里出现超过 3 个字母的列引用「{ref[:16]}」；Excel 列名最多 3 个字母。",
+                                code="invalid_column_ref",
+                                params={"ref": ref[:16], "limit_letters": 3},
+                            )
+                        row_cells = _col_to_number(letters.upper())
+                        track_row_text(match.group(2))
                     else:
                         row_cells += 1
+                    if row_cells in row_seen_cols:
+                        raise TableError(
+                            f"{source}里有重复的单元格坐标（第 {rows} 行第 {row_cells} 列多次出现）；"
+                            "请用 Excel 重新保存后再上传。",
+                            code="duplicate_cell_ref",
+                            params={"row": rows, "col": row_cells},
+                        )
+                    row_seen_cols.add(row_cells)
                     if row_cells > row_max:
                         row_max = row_cells
                     if row_max > cols:
@@ -248,6 +349,8 @@ def scan_xlsx_sheet(
                         if cell_chars > limit_chars:
                             raise _cell_too_large(cell_chars, limit_chars)
                 elif tag == "c":
+                    if cell_chars > 0:
+                        row_has_content = True
                     expanded += cell_bytes
                     if expanded > expanded_limit:
                         raise TableError(
@@ -258,6 +361,8 @@ def scan_xlsx_sheet(
                         )
                     elem.clear()
                 elif tag == "row":
+                    if row_has_content and rows > header_rows:
+                        data_content_rows += 1
                     elem.clear()
             events += 1
             if deadline is not None and events % 20000 == 0:
@@ -277,7 +382,21 @@ def scan_xlsx_sheet(
             code="limit_row_span",
             params={"row": max_row_seen, "limit": row_limit},
         )
-    return max(rows, 0), cols
+    return max(rows, 0), cols, data_content_rows
+
+
+def scan_xlsx_sheet(
+    stream,
+    source: str,
+    hint: str = "",
+    limits: Limits | None = None,
+    header_rows: int = 1,
+    deadline: Deadline | None = None,
+    shared: tuple[array, array] | None = None,
+):
+    """公开包装：返回（行标签数，最大列号）；详细内容行信息在内部使用。"""
+    rows, cols, _ = _scan_xlsx_sheet_stats(stream, source, hint, limits, header_rows, deadline, shared)
+    return rows, cols
 
 
 def count_data_merges(archive: zipfile.ZipFile, part: str, header_rows: int = 1) -> int:
@@ -340,6 +459,29 @@ def xlsx_sheet_names(archive: zipfile.ZipFile) -> dict[str, str]:
     return names
 
 
+def _scan_part_stats(
+    archive: zipfile.ZipFile,
+    part: str,
+    label: str,
+    total: int,
+    limits: Limits | None = None,
+    header_rows: int = 1,
+    deadline: Deadline | None = None,
+    shared: tuple[array, array] | None = None,
+) -> tuple[int, int, int]:
+    lim = limits or current_limits()
+    source = f"这份 XLSX 的工作表「{label}」（{part.rsplit('/', 1)[-1]}，文件共 {total} 个工作表）"
+    if shared is None:
+        shared = _read_shared_strings(archive, deadline)
+    with archive.open(part) as stream:  # 只读需要的字节，不整个读进内存
+        rows, cols, content_rows = _scan_xlsx_sheet_stats(
+            stream, source, XLSX_ONE_SHEET_HINT, lim, header_rows, deadline, shared
+        )
+    data_rows = max(rows - header_rows, 0)
+    check_shape_limits(data_rows, cols, source, XLSX_ONE_SHEET_HINT, lim)
+    return rows, cols, content_rows
+
+
 def scan_part(
     archive: zipfile.ZipFile,
     part: str,
@@ -351,12 +493,7 @@ def scan_part(
     shared: tuple[array, array] | None = None,
 ) -> tuple[int, int]:
     """扫一张工作表并做行列/单元格/资源限额（预检与「跳过空白表」共用同一段逻辑）。"""
-    lim = limits or current_limits()
-    source = f"这份 XLSX 的工作表「{label}」（{part.rsplit('/', 1)[-1]}，文件共 {total} 个工作表）"
-    with archive.open(part) as stream:  # 只读需要的字节，不整个读进内存
-        rows, cols = scan_xlsx_sheet(stream, source, XLSX_ONE_SHEET_HINT, lim, header_rows, deadline, shared)
-    data_rows = max(rows - header_rows, 0)
-    check_shape_limits(data_rows, cols, source, XLSX_ONE_SHEET_HINT, lim)
+    rows, cols, _ = _scan_part_stats(archive, part, label, total, limits, header_rows, deadline, shared)
     return rows, cols
 
 
@@ -381,6 +518,8 @@ def _pick_xlsx_sheet_structured(
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
             shared = _read_shared_strings(archive, deadline)
+            _scan_aux_part(archive, "xl/workbook.xml", deadline)
+            _scan_aux_part(archive, "xl/styles.xml", deadline)
             names = xlsx_sheet_names(archive)
             present = set(archive.namelist())
             parts = [n for n in names if n.startswith("xl/worksheets/") and n in present] or sorted(
@@ -388,7 +527,21 @@ def _pick_xlsx_sheet_structured(
             )
             if not parts:
                 return (), (), 0, ()
+            max_sheets = current_max_sheets()
+            if len(parts) > max_sheets:
+                raise TableError(
+                    f"工作簿里有 {len(parts)} 个工作表，超过上限 {max_sheets} 个；请拆分或用 Excel 删掉用不到的表格。",
+                    code="limit_sheets",
+                    params={"sheets": len(parts), "limit": max_sheets},
+                )
             labels = tuple(names.get(part) or f"第 {index} 个工作表" for index, part in enumerate(parts, 1))
+            duplicate_names = sorted({name for name in labels if labels.count(name) > 1})
+            if duplicate_names:
+                raise TableError(
+                    f"工作簿里有重复的工作表名：{'、'.join(duplicate_names[:5])}；请改成唯一名称后重试。",
+                    code="duplicate_sheet_names",
+                    params={"sheets": duplicate_names[:5]},
+                )
             total = len(parts)
             if sheet is not None:
                 if sheet not in labels:
@@ -404,7 +557,9 @@ def _pick_xlsx_sheet_structured(
             fallback_index: int | None = None
             for index in targets:
                 try:
-                    rows, _ = scan_part(archive, parts[index], labels[index], total, lim, header_rows, deadline, shared)
+                    rows, _, content_rows = _scan_part_stats(
+                        archive, parts[index], labels[index], total, lim, header_rows, deadline, shared
+                    )
                 except TableError as exc:
                     if sheet is not None:
                         raise  # 用户点名要的表，任何超限/坏数据必须照实报错
@@ -412,9 +567,9 @@ def _pick_xlsx_sheet_structured(
                     continue
                 if sheet is not None:
                     return labels, tuple(parts), index, tuple(skipped)
-                if rows > header_rows:
+                if content_rows > 0:
                     return labels, tuple(parts), index, tuple(skipped)
-                # 只有表头的表先记住，继续找有数据行的工作表；找不到才回退它
+                # 只有表头/空白行的表先记住，继续找有内容行的工作表；找不到才回退它
                 if allow_empty and rows >= header_rows and fallback_index is None:
                     fallback_index = index
             if fallback_index is not None:

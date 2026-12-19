@@ -33,6 +33,7 @@ _BRACKET_RE = re.compile(r"\[([^\[\]]+)\]|【([^【】]+)】")
 _MAX_POW_BITS = 4096  # 计算列里整数结果的上限（约 1233 位十进制），防止 9**9**9 这种爆炸
 _MAX_ROUND_DIGITS = 30  # round() 保留位数的上限：再大没有实际意义，还会去算 10**n 卡住
 _MAX_SAFE_DIGITS = 15  # float64 保证 15 位有效数字可无损往返（超过就可能悄悄改数值）
+_MAX_RESULT_DIGITS = 100  # 计算列单个结果的位数上限（防超大整数撑爆报告/导出）
 _DIGIT_RE = re.compile(r"[0-9]")
 
 
@@ -372,12 +373,20 @@ def safe_eval(expr: str, df: pd.DataFrame) -> pd.Series:
             code="computed_expression_too_long",
             params={"max_chars": _MAX_EXPRESSION_CHARS, "length": len(text)},
         )
-    # [列名] /【列名】先换成安全的占位符，这样带空格、括号的列名也能参与计算
+    # [列名] /【列名】先换成安全的占位符，这样带空格、括号的列名也能参与计算；
+    # 占位符避开真实列名/表达式文本，防止别名碰撞（如真实列名 _列0）。
     aliases: dict[str, str] = {}
+    columns_text = {str(column) for column in df.columns}
+    nonce = 0
+    while True:
+        prefix = f"__safe_alias_{nonce}_"
+        if prefix not in text and not any(column.startswith(prefix) for column in columns_text):
+            break
+        nonce += 1
 
     def _alias(match: re.Match) -> str:
         name = (match.group(1) or match.group(2)).strip()
-        placeholder = f"_列{len(aliases)}"
+        placeholder = f"{prefix}{len(aliases)}__"
         aliases[placeholder] = name
         return placeholder
 
@@ -415,6 +424,21 @@ def _finalize_computed_column(
     抽成共享函数是为了让 pandas 与 Polars 引擎走同一套收尾逻辑：两边都只负责
     「算出数值」，留空文案、整数化与列顺序必须逐字一致，不能各写一份。
     """
+    known_values = result.dropna()
+    max_digits = 0
+    for value in known_values.tolist():
+        if isinstance(value, bool):
+            continue
+        text_value = str(abs(value)) if isinstance(value, int) else str(value)
+        if len(text_value) > max_digits:
+            max_digits = len(text_value)
+    if max_digits > _MAX_RESULT_DIGITS:
+        raise TableError(
+            f"计算列「{name}」的结果位数过多（最长 {max_digits} 位，上限 {_MAX_RESULT_DIGITS} 位）；"
+            "请改小算式或拆成多列。",
+            code="computed_result_too_large",
+            params={"name": name, "digits": max_digits, "limit": _MAX_RESULT_DIGITS},
+        )
     infinities = int((result == float("inf")).sum() + (result == float("-inf")).sum())
     if infinities:
         result = result.replace([float("inf"), float("-inf")], pd.NA)
@@ -487,7 +511,22 @@ def _add_computed_column_detailed(df: pd.DataFrame, name: str, expr: str, notice
             )
         )
         return df
-    return _finalize_computed_column(df, name, result, [], notices=notices)
+    try:
+        return _finalize_computed_column(df, name, result, [], notices=notices)
+    except TableError as exc:
+        notices.append(
+            Notice(
+                "computed_failed",
+                f"计算列「{name}」没有生成：{exc}",
+                {
+                    "name": name,
+                    "expression": expr,
+                    "error_code": exc.code,
+                    "error_params": dict(exc.params),
+                },
+            )
+        )
+        return df
 
 
 # ---------------------------------------------------------------- 一起应用
@@ -600,8 +639,19 @@ def _apply_transforms_detailed(
     if ops.rename:
         mapping: dict[str, str] = {}
         target_owner: dict[str, str] = {}
+        seen_rename_old: set[str] = set()
         for old, new in ops.rename:
             check_deadline()
+            if old in seen_rename_old:
+                notices.append(
+                    Notice(
+                        "rename_duplicate_source",
+                        f"列「{old}」在改名规则里出现了多次，已只采用第一条；后面的「{new}」已忽略。",
+                        {"old": old, "new": new},
+                    )
+                )
+                continue
+            seen_rename_old.add(old)
             if old not in out.columns:
                 notices.append(
                     Notice(

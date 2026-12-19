@@ -77,11 +77,12 @@ def shield_csv_formulas(df: pd.DataFrame, mode: bool | str = "quote") -> pd.Data
     if normalized == "off":
         return out
     out.columns = [_shield_cell(col, normalized) for col in out.columns]
-    for col in out.columns:
-        series = out[col]
+    for position in range(out.shape[1]):
+        series = out.iloc[:, position]
         if not _is_text_column(series):
             continue
-        out[col] = series.map(lambda value: _shield_cell(value, normalized), na_action="ignore")
+        shielded = series.map(lambda value: _shield_cell(value, normalized), na_action="ignore")
+        out.isetitem(position, shielded)
     return out
 
 
@@ -101,14 +102,11 @@ def _check_export_budget(df: pd.DataFrame) -> None:
             code="export_too_large",
             params={"bytes": total, "limit": limit},
         )
-    for column in df.columns:
-        series = df[column]
-        if _is_text_column(series):
-            values = series.dropna()
-            if len(values):
-                total += int(values.astype(str).map(lambda value: len(value.encode("utf-8"))).sum())
-        else:
-            total += len(series) * 8
+    for position in range(df.shape[1]):
+        series = df.iloc[:, position]
+        values = series.dropna()
+        if len(values):
+            total += int(values.astype(str).map(lambda value: len(value.encode("utf-8"))).sum())
         if total > limit:
             raise TableError(
                 f"导出内容总量约 {total:,} 字节，超过上限 {limit:,} 字节；请拆分后再导出。",
@@ -133,8 +131,8 @@ def _has_formula_text(df: pd.DataFrame) -> bool:
     """导出后会不会出现“被 Excel 当成公式”的单元格。"""
     if any(isinstance(col, str) and col.startswith("=") for col in df.columns):
         return True
-    for col in df.columns:
-        series = df[col]
+    for position in range(df.shape[1]):
+        series = df.iloc[:, position]
         if _is_text_column(series) and series.dropna().astype(str).str.startswith("=").any():
             return True
     return False
@@ -147,8 +145,8 @@ def numbers_where_possible(df: pd.DataFrame) -> pd.DataFrame:
     A002 这种保持文本。这样导出的 XLSX 能在 Excel 里直接算，又不会把编号吃成空值。
     """
     out = df.copy()
-    for column in df.columns:
-        series = df[column]
+    for position in range(df.shape[1]):
+        series = df.iloc[:, position]
         if not _is_text_column(series):
             continue
         numeric = numeric_series(series)
@@ -160,14 +158,14 @@ def numbers_where_possible(df: pd.DataFrame) -> pd.DataFrame:
         tidy = numeric.astype(object).map(
             lambda value: int(value) if isinstance(value, float) and value.is_integer() else value
         )
-        out[column] = series.astype(object).where(~converted, tidy)
+        out.isetitem(position, series.astype(object).where(~converted, tidy))
     return out
 
 
 def _check_xlsx_cell_lengths(df: pd.DataFrame) -> None:
     limit = current_max_cell_chars()
-    for column in df.columns:
-        series = df[column]
+    for position in range(df.shape[1]):
+        series = df.iloc[:, position]
         if not _is_text_column(series):
             continue
         values = series.dropna()
@@ -180,7 +178,7 @@ def _check_xlsx_cell_lengths(df: pd.DataFrame) -> None:
                 f"单元格内容太长（{max_len:,} 个字符，超过上限 {limit:,} 个字符）；"
                 "请缩短该单元格后重试，不会静默截断内容。",
                 code="cell_too_large",
-                params={"column": str(column), "length": max_len, "limit": limit},
+                params={"column": str(df.columns[position]), "length": max_len, "limit": limit},
             )
 
 
