@@ -173,13 +173,14 @@ def test_plugin_legal_max_rss_is_under_256mb(tmp_path: Path) -> None:
     path = tmp_path / "max.xlsx"
     workbook.save(path)
     script = (
-        "import resource, sys, cleaning\n"
+        "import sys, cleaning\n"
         "from cleaning import Limits\n"
         "lim = Limits.from_env().with_overrides(max_upload_bytes=10*1024*1024, max_rows=10000, max_cols=200, max_cells=20000, max_xlsx_uncompressed_bytes=16*1024*1024, timeout_seconds=30)\n"
         "data = open(sys.argv[1], 'rb').read()\n"
         "r = cleaning.load_table('max.xlsx', data, limits=lim)\n"
         "assert r.df.shape == (199, 100)\n"
-        "print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)\n"
+        "hwm = next(line for line in open('/proc/self/status') if line.startswith('VmHWM:'))\n"
+        "print(int(hwm.split()[1]))\n"
     )
     result = subprocess.run(
         [sys.executable, "-c", script, str(path)],

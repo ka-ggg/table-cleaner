@@ -755,25 +755,24 @@ def _scan_xlsx_sheet_stats(
                 elif tag == "v":
                     text = elem.text or ""
                     if cell_type == "s":
-                        if shared_chars:
-                            try:
-                                index = int(text.strip())
-                            except ValueError as exc:
-                                raise TableError(
-                                    "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
-                                    code="xlsx_corrupt",
-                                ) from exc
-                            if index < 0 or index >= len(shared_chars):
-                                raise TableError(
-                                    "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
-                                    code="xlsx_corrupt",
-                                )
-                            cell_chars = int(shared_chars[index])
-                            if cell_chars > limit_chars:
-                                raise _cell_too_large(cell_chars, limit_chars)
-                            cell_bytes += int(shared_bytes[index])
-                            if shared_non_space[index]:
-                                cell_non_space = True
+                        try:
+                            index = int(text.strip())
+                        except ValueError as exc:
+                            raise TableError(
+                                "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
+                                code="xlsx_corrupt",
+                            ) from exc
+                        if index < 0 or index >= len(shared_chars):
+                            raise TableError(
+                                "XLSX 无法打开：共享字符串引用无效，文件可能已损坏。",
+                                code="xlsx_corrupt",
+                            )
+                        cell_chars = int(shared_chars[index])
+                        if cell_chars > limit_chars:
+                            raise _cell_too_large(cell_chars, limit_chars)
+                        cell_bytes += int(shared_bytes[index])
+                        if shared_non_space[index]:
+                            cell_non_space = True
                     else:
                         cell_chars += len(text)
                         cell_bytes += len(text.encode("utf-8"))
