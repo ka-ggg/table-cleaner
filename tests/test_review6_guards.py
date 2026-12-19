@@ -635,7 +635,6 @@ def test_encrypted_flag_and_nul_in_tag_and_quoted_tag_limit(monkeypatch: pytest.
     base = _minimal()
     # flip the encrypted bit in the local + central headers of one entry; preflight checks flag_bits
     raw = bytearray(base)
-    wb_name = b"xl/workbook.xml"
     # local file header signature PK\x03\x04 -> flag at offset 6
     local = raw.find(b"PK\x03\x04")
     central = raw.find(b"PK\x01\x02")
