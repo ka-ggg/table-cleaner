@@ -419,9 +419,9 @@ def test_safe_stream_boundaries_and_split_dtd_and_quotes() -> None:
 
     # single and double quotes both work; aggregate quote byte budget
     quoted = b"<a x=\"12345\" y='12345'></a>"
-    drain(_SafeStream(Chunks(quoted), "p", max_tag_bytes=None, max_quote_bytes=12))
+    drain(_SafeStream(Chunks(quoted), "p", max_tag_bytes=None, max_quote_bytes=10))
     with pytest.raises(TableError):
-        drain(_SafeStream(Chunks(quoted), "p", max_tag_bytes=None, max_quote_bytes=11))
+        drain(_SafeStream(Chunks(quoted), "p", max_tag_bytes=None, max_quote_bytes=9))
 
     # NUL in text state rejects
     with pytest.raises(TableError) as excinfo:

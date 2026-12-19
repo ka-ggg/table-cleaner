@@ -44,6 +44,14 @@
 - 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
 - sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
 
+### 修复（PR #26 第七轮复审：全部件预算与 ActiveX 口径）
+
+- 全部非工作表 XML 部件纳入共享聚合预算（含 workbook/styles/theme/docProps/chartsheet/drawing/chart 等），清单/关系部件独立元素预算（100,000 元素、8MB 上限），sharedStrings 元素预算按 Limits 缩放并设 500,000 全局上限；清单/共享串 190 万/88 万元素滥用可快速拒绝。
+- 未选工作表保持仅包级检查；选中工作表使用独立缩放预算。
+- VBA 宏（vbaProject）、ActiveX、嵌入 OLE/ctrlProps 部件与 macroEnabled 内容类型统一拒绝为 `xlsx_active_content`（不读取），写入 README/PRIVACY/zh/YAML 公开口径。
+- RSS 校准改为顶格大文本 CSV clean（9,999 行 × 2 列、约 8.1MB、~20k 字符×20k 单元格上下限内），子进程读取 `/proc/self/status VmHWM`，避免 ru_maxrss 跨 exec 继承导致 3.11 CI 误报；实测 207MB < 256MB。
+- 文档限额口径修正（报告 512KB、清单/共享串元素预算、聚合预算范围）；修复 zwsp 重复导出叠加；`quote_bytes` 只计引号内内容；支持旧环境变量 `TABLE_CLEANER_MAX_MANIFEST_KB`；删除死代码 `_scan_aux_part`/`tag_len`。
+
 ### 修复（PR #26 第三轮复审资源模型与边界）
 
 - CSV 宽行：`_estimate_csv_shape` 逐记录统计最大列数并超限早停，50 万逗号宽行在进入 pandas 前拒绝。

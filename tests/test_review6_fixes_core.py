@@ -162,28 +162,24 @@ def test_unused_shared_strings_do_not_aggregate_into_selected_budget() -> None:
     assert loaded.df.shape == (1, 1)
 
 
-@pytest.mark.skipif(platform.system() != "Linux", reason="RSS calibration uses Linux ru_maxrss KB")
-def test_plugin_legal_max_rss_is_under_256mb(tmp_path: Path) -> None:
-    workbook = Workbook()
-    sheet = workbook.active
-    sheet.title = "S"
-    sheet.append([f"c{i}" for i in range(100)])
-    for r in range(199):
-        sheet.append([f"r{r}c{c}" for c in range(100)])
-    path = tmp_path / "max.xlsx"
-    workbook.save(path)
-    script = (
-        "import sys, cleaning\n"
-        "from cleaning import Limits\n"
-        "lim = Limits.from_env().with_overrides(max_upload_bytes=10*1024*1024, max_rows=10000, max_cols=200, max_cells=20000, max_xlsx_uncompressed_bytes=16*1024*1024, timeout_seconds=30)\n"
-        "data = open(sys.argv[1], 'rb').read()\n"
-        "r = cleaning.load_table('max.xlsx', data, limits=lim)\n"
-        "assert r.df.shape == (199, 100)\n"
-        "hwm = next(line for line in open('/proc/self/status') if line.startswith('VmHWM:'))\n"
-        "print(int(hwm.split()[1]))\n"
-    )
+@pytest.mark.skipif(platform.system() != "Linux", reason="RSS calibration uses Linux VmHWM KB")
+def test_plugin_legal_max_rss_is_under_256mb() -> None:
+    script = r"""
+import cleaning
+from cleaning import CleanOptions, Limits
+lim = Limits.from_env().with_overrides(max_upload_bytes=10*1024*1024, max_rows=10000, max_cols=200, max_cells=20000, max_xlsx_uncompressed_bytes=16*1024*1024, timeout_seconds=30)
+a = "x" * 404
+b = "y" * 400
+lines = ["a,b\n"] + [f"{a}{i:04d},{b}\n" for i in range(9999)]
+data = "".join(lines).encode("utf-8")
+assert 7 * 1024 * 1024 < len(data) <= 10 * 1024 * 1024
+r = cleaning.clean_bytes("big.csv", data, CleanOptions(), limits=lim)
+assert len(r.data) > 7 * 1024 * 1024
+hwm = next(line for line in open("/proc/self/status") if line.startswith("VmHWM:"))
+print(int(hwm.split()[1]))
+"""
     result = subprocess.run(
-        [sys.executable, "-c", script, str(path)],
+        [sys.executable, "-c", script],
         cwd=PROJECT_ROOT,
         capture_output=True,
         text=True,

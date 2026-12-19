@@ -63,7 +63,10 @@ def _normalize_mode(mode: bool | str | None) -> str:
 def _shield_cell(value: object, mode: str) -> object:
     """给可能被电子表格当公式执行的文本加前缀；纯数字不处理（避免破坏负数）。"""
     if _looks_like_formula(value):
-        return _PREFIXES[mode] + str(value)
+        prefix = _PREFIXES[mode]
+        if isinstance(value, str) and value.startswith(prefix):
+            return value  # 幂等：同一模式重复导出不叠加前缀（zwsp 尤其需要）
+        return prefix + str(value)
     return value
 
 

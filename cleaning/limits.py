@@ -72,7 +72,19 @@ MAX_ZIP_ENTRIES = _env_int("TABLE_CLEANER_MAX_ZIP_ENTRIES", 256)
 MAX_XML_ELEMENTS = _env_int("TABLE_CLEANER_MAX_XML_ELEMENTS", 8_000_000)
 MAX_XML_ATTRIBUTES = _env_int("TABLE_CLEANER_MAX_XML_ATTRIBUTES", 16_000_000)
 MAX_XML_TEXT_BYTES = _env_int("TABLE_CLEANER_MAX_XML_MB", 32) * _MB
-MAX_MANIFEST_BYTES = _env_int("TABLE_CLEANER_MAX_MANIFEST_MB", 8) * _MB
+
+
+def _env_manifest_bytes() -> int:
+    if "TABLE_CLEANER_MAX_MANIFEST_MB" in os.environ:
+        return _env_int("TABLE_CLEANER_MAX_MANIFEST_MB", 8) * _MB
+    if "TABLE_CLEANER_MAX_MANIFEST_KB" in os.environ:
+        return _env_int("TABLE_CLEANER_MAX_MANIFEST_KB", 8192) * 1024
+    return 8 * _MB
+
+
+MAX_MANIFEST_BYTES = _env_manifest_bytes()
+MAX_MANIFEST_ELEMENTS = _env_int("TABLE_CLEANER_MAX_MANIFEST_ELEMENTS", 100_000)
+MAX_SHARED_STRINGS_ELEMENTS = _env_int("TABLE_CLEANER_MAX_SHARED_STRINGS_ELEMENTS", 500_000)
 
 # Excel 格式本身的硬上限（不是本工具的策略，算导出时用）
 EXCEL_MAX_ROWS = 1_048_576
@@ -115,6 +127,14 @@ def _pkg_int(name: str, fallback: int) -> int:
 
 def current_max_manifest_bytes() -> int:
     return _pkg_int("MAX_MANIFEST_BYTES", MAX_MANIFEST_BYTES)
+
+
+def current_max_manifest_elements() -> int:
+    return _pkg_int("MAX_MANIFEST_ELEMENTS", MAX_MANIFEST_ELEMENTS)
+
+
+def current_max_shared_string_elements() -> int:
+    return _pkg_int("MAX_SHARED_STRINGS_ELEMENTS", MAX_SHARED_STRINGS_ELEMENTS)
 
 
 def current_max_zip_entries() -> int:

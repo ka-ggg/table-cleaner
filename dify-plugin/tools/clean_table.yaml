@@ -24,7 +24,7 @@ description:
     (files/blob), an English report (text), and stable JSON: rows_before, rows_after, steps
     (list of key/removed), warnings, sheet_name, export_format, filename, removed_sample.
     Limits: file size <= 10 MB, rows <= 10000, columns <= 200, cells <= 20000,
-    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, XLSX aux parts bounded, worksheets <= 256, XLSX uncompressed size <= 16 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report <= 512 KB, timeout 30 seconds total.
+    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string expansion <= 32 MB, export payload <= 50 MB, non-worksheet XML parts share aggregate <= 75000 elements / 110000 attributes / 20 MB text (scaled with limits; per-part <= 100000 elements), manifest/relationship parts <= 100000 elements and <= 8 MB each, sharedStrings <= 160000 elements at plugin limits (500000 global cap), worksheets <= 256, XLSX uncompressed size <= 16 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report <= 512 KB, timeout 30 seconds total. VBA macros/ActiveX controls/embedded OLE are rejected with xlsx_active_content; non-worksheet XML parts counted in aggregate budgets; unselected worksheets only package-level checks.
 parameters:
   - name: file
     type: file

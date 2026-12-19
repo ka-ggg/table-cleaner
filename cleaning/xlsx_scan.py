@@ -24,6 +24,8 @@ from .limits import (
     current_max_cell_chars,
     current_max_expanded_bytes,
     current_max_manifest_bytes,
+    current_max_manifest_elements,
+    current_max_shared_string_elements,
     current_max_sheets,
     current_max_xml_attributes,
     current_max_xml_elements,
@@ -217,13 +219,14 @@ class _SafeStream:
                         self.tag_bytes = 0
                 else:
                     self.tag_bytes += 1
-                    self.quote_bytes += 1
                     if self.max_tag_bytes is not None and self.tag_bytes > self.max_tag_bytes:
                         raise _aux_too_large(self.part, "tag_bytes", self.tag_bytes, self.max_tag_bytes)
-                    if self.max_quote_bytes is not None and self.quote_bytes > self.max_quote_bytes:
-                        raise _aux_too_large(self.part, "quote_bytes", self.quote_bytes, self.max_quote_bytes)
                     if byte == self.quote:
                         self.state = 1
+                    else:
+                        self.quote_bytes += 1
+                        if self.max_quote_bytes is not None and self.quote_bytes > self.max_quote_bytes:
+                            raise _aux_too_large(self.part, "quote_bytes", self.quote_bytes, self.max_quote_bytes)
         return data
 
     def close(self) -> None:
@@ -254,6 +257,56 @@ def _scaled_xml_budgets(lim: Limits) -> tuple[int, int, int, int]:
     return elements, attrs, text_bytes, aux_elements
 
 
+class _XmlBudget:
+    """聚合 XML 预算：元素/属性/属性值字节/正文与尾文本，start 事件即计数。"""
+
+    def __init__(
+        self,
+        max_elements: int,
+        max_attrs: int,
+        max_text: int,
+        *,
+        aux_elements: int | None = None,
+    ) -> None:
+        self.max_elements = max_elements
+        self.max_attrs = max_attrs
+        self.max_text = max_text
+        self.aux_elements = aux_elements
+        self.elements = 0
+        self.attrs = 0
+        self.text = 0
+        self.part_elements: dict[str, int] = {}
+
+    def _add_text(self, count: int) -> None:
+        self.text += count
+        if self.text > self.max_text:
+            raise _aux_too_large("package", "text_bytes", self.text, self.max_text)
+
+    def start(self, part: str, elem) -> None:
+        self.elements += 1
+        self.attrs += len(elem.attrib)
+        if self.elements > self.max_elements:
+            raise _aux_too_large("package", "elements", self.elements, self.max_elements)
+        if self.attrs > self.max_attrs:
+            raise _aux_too_large("package", "attributes", self.attrs, self.max_attrs)
+        if self.aux_elements is not None:
+            count = self.part_elements.get(part, 0) + 1
+            self.part_elements[part] = count
+            if count > self.aux_elements:
+                raise _aux_too_large(part, "elements", count, self.aux_elements)
+        attr_bytes = sum(
+            len(str(key).encode("utf-8")) + len(str(value).encode("utf-8")) for key, value in elem.attrib.items()
+        )
+        if attr_bytes:
+            self._add_text(attr_bytes)
+
+    def end(self, part: str, elem) -> None:
+        text = elem.text or ""
+        tail = elem.tail or ""
+        if text or tail:
+            self._add_text(len(text.encode("utf-8")) + len(tail.encode("utf-8")))
+
+
 def _iter_xml(
     archive: zipfile.ZipFile,
     part: str,
@@ -265,6 +318,7 @@ def _iter_xml(
     max_depth: int = 64,
     max_tag_bytes: int | None = 65_536,
     max_quote_bytes: int | None = None,
+    budget: _XmlBudget | None = None,
 ):
     """流式 iterparse：start 计数/深度上限、UTF-8/DTD/标签字节守卫、周期 root.clear()。"""
     try:
@@ -283,10 +337,14 @@ def _iter_xml(
                     depth += 1
                     if depth > max_depth:
                         raise _aux_too_large(part, "xml_depth", depth, max_depth)
+                    if budget is not None:
+                        budget.start(part, elem)
                     if start_callback is not None:
                         start_callback(elem)
                 else:
                     depth -= 1
+                    if budget is not None:
+                        budget.end(part, elem)
                     if callback is not None:
                         callback(elem)
                     elem.clear()
@@ -320,6 +378,19 @@ def _preflight_package(
             raise _unsupported_part(name, "duplicate zip entry")
         if name.startswith("/") or "\\" in name or ".." in name.split("/"):
             raise _unsupported_part(name, "unsafe path")
+        low_name = name.casefold()
+        if (
+            "vbaproject" in low_name
+            or low_name.startswith("xl/activex/")
+            or low_name.startswith("xl/embeddings/")
+            or low_name.startswith("xl/ctrlprops/")
+        ):
+            raise TableError(
+                f"这份 XLSX 含 VBA 宏或 ActiveX/嵌入式控件（{name}），出于安全考虑不读取；"
+                "请删除宏/控件后用 Excel 另存为普通工作簿后再上传。",
+                code="xlsx_active_content",
+                params={"part": name},
+            )
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
             raise _unsupported_part(name, "compression must be STORED or DEFLATE")
         if info.flag_bits & 0x1:
@@ -352,6 +423,8 @@ def _preflight_package(
     if ct_name not in seen_names:
         raise TableError("XLSX 无法打开：缺少 [Content_Types].xml，文件可能已损坏。", code="xlsx_corrupt")
     manifest_cap = min(current_max_manifest_bytes(), lim.max_xlsx_uncompressed_bytes)
+    manifest_elements = current_max_manifest_elements()
+    manifest_budget = _XmlBudget(manifest_elements, manifest_elements * 4, current_max_manifest_bytes() * 4)
     overrides: dict[str, str] = {}
 
     def collect_override(elem) -> None:
@@ -361,9 +434,16 @@ def _preflight_package(
                 raise _unsupported_part(part, "duplicate content type override")
             overrides[part] = (elem.get("ContentType") or "").lower()
 
-    _iter_xml(archive, ct_name, manifest_cap, deadline, collect_override)
+    _iter_xml(archive, ct_name, manifest_cap, deadline, collect_override, budget=manifest_budget)
     for part, ctype in overrides.items():
-        if "sheet.main+xml" in ctype or "macroenabled.main+xml" in ctype:
+        if "macroenabled" in ctype or "vbaproject" in ctype or "activex" in ctype:
+            raise TableError(
+                f"这份 XLSX 声明了 VBA 宏/ActiveX 内容（{part}），出于安全考虑不读取；"
+                "请删除宏/控件后用 Excel 另存为普通工作簿后再上传。",
+                code="xlsx_active_content",
+                params={"part": part},
+            )
+        if "sheet.main+xml" in ctype:
             if part != "xl/workbook.xml":
                 raise _unsupported_part(part, "workbook must be xl/workbook.xml")
         elif ctype.endswith("worksheet+xml"):
@@ -415,7 +495,7 @@ def _preflight_package(
             else:
                 workbook_rels[rid] = (suffix, resolved, target_mode)
 
-        _iter_xml(archive, rels_name, manifest_cap, deadline, collect_rel)
+        _iter_xml(archive, rels_name, manifest_cap, deadline, collect_rel, budget=manifest_budget)
 
     for rid, suffix, resolved, mode in root_rels:
         if suffix == "officeDocument" and (mode == "External" or resolved != "xl/workbook.xml"):
@@ -447,52 +527,41 @@ def _preflight_package(
             if suffix not in ("worksheet", "chartsheet"):
                 raise _unsupported_part("xl/workbook.xml", f"sheet r:id points to {suffix} relationship")
 
-    _iter_xml(archive, "xl/workbook.xml", manifest_cap, deadline, collect_sheet_ids)
+    _iter_xml(archive, "xl/workbook.xml", manifest_cap, deadline, collect_sheet_ids, budget=manifest_budget)
     if not any(suffix == "worksheet" for suffix, _, _ in workbook_rels.values()):
         raise TableError("XLSX 无法打开：工作簿里没有工作表。", code="xlsx_corrupt")
 
     max_elements, max_attrs, max_text, aux_elements = _scaled_xml_budgets(lim)
-    core_parts = {"xl/workbook.xml"}
-    if "xl/styles.xml" in seen_names:
-        core_parts.add("xl/styles.xml")
-    for suffix, resolved, _ in workbook_rels.values():
-        if suffix == "theme" and resolved in seen_names:
-            core_parts.add(resolved)
-    total_elements = 0
-    total_attrs = 0
-    total_text = 0
-    for part in sorted(core_parts):
-        state = {"elements": 0}
-
-        def start_count(elem, part=part, state=state) -> None:
-            nonlocal total_elements, total_attrs, total_text
-            state["elements"] += 1
-            total_elements += 1
-            total_attrs += len(elem.attrib)
-            if total_elements > max_elements:
-                raise _aux_too_large("package", "elements", total_elements, max_elements)
-            if total_attrs > max_attrs:
-                raise _aux_too_large("package", "attributes", total_attrs, max_attrs)
-            if state["elements"] > aux_elements:
-                raise _aux_too_large(part, "elements", state["elements"], aux_elements)
-            total_text += sum(len(str(k).encode("utf-8")) + len(str(v).encode("utf-8")) for k, v in elem.attrib.items())
-            if total_text > max_text:
-                raise _aux_too_large("package", "text_bytes", total_text, max_text)
-
-        def end_text(elem) -> None:
-            nonlocal total_text
-            if elem.text:
-                total_text += len(elem.text.encode("utf-8"))
-                if total_text > max_text:
-                    raise _aux_too_large("package", "text_bytes", total_text, max_text)
-
+    package_budget = _XmlBudget(max_elements, max_attrs, max_text, aux_elements=aux_elements)
+    shared_limit = min(current_max_shared_string_elements(), max(100_000, lim.max_cells * 8))
+    shared_budget = _XmlBudget(shared_limit, shared_limit * 4, max_text)
+    xml_parts = [
+        name
+        for name in names
+        if name.endswith((".xml", ".rels", ".vml")) or overrides.get(name, "").endswith(("xml", "+xml"))
+    ]
+    for part in sorted(xml_parts):
+        if part == ct_name or part.endswith(".rels"):
+            continue
+        ctype = overrides.get(part, "")
+        if ctype.endswith("worksheet+xml") or part.startswith("xl/worksheets/"):
+            continue
+        if part == "xl/sharedStrings.xml":
+            _iter_xml(
+                archive,
+                part,
+                lim.max_xlsx_uncompressed_bytes,
+                deadline,
+                budget=shared_budget,
+                max_quote_bytes=max_text,
+            )
+            continue
         _iter_xml(
             archive,
             part,
-            manifest_cap if part == "xl/workbook.xml" else lim.max_xlsx_uncompressed_bytes,
+            lim.max_xlsx_uncompressed_bytes,
             deadline,
-            end_text,
-            start_callback=start_count,
+            budget=package_budget,
             max_quote_bytes=max_text,
         )
 
@@ -508,9 +577,12 @@ def _read_shared_strings(
     name = "xl/sharedStrings.xml"
     if name not in archive.namelist():
         return chars, byte_lens, non_space
-    max_xml_elements, _, max_xml_text, _ = _scaled_xml_budgets(lim)
+    _, _, max_xml_text, _ = _scaled_xml_budgets(lim)
+    shared_limit = min(current_max_shared_string_elements(), max(100_000, lim.max_cells * 8))
     root = None
     depth = 0
+    elements = 0
+    text_bytes = 0
     try:
         with _SafeStream(archive.open(name), name, None, max_quote_bytes=max_xml_text) as stream:
             si_chars = 0
@@ -521,6 +593,9 @@ def _read_shared_strings(
                 tag = _local(elem.tag)
                 if event == "start":
                     depth += 1
+                    elements += 1
+                    if elements > shared_limit:
+                        raise _aux_too_large(name, "elements", elements, shared_limit)
                     if depth > 64:
                         raise _aux_too_large(name, "xml_depth", depth, 64)
                     if tag == "si":
@@ -536,6 +611,9 @@ def _read_shared_strings(
                         byte_count = len(text.encode("utf-8"))
                         si_chars += len(text)
                         si_bytes += byte_count
+                        text_bytes += byte_count
+                        if text_bytes > max_xml_text:
+                            raise _aux_too_large(name, "text_bytes", text_bytes, max_xml_text)
                         if text.strip():
                             si_non_space = True
                     elif tag == "si":

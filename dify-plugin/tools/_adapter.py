@@ -460,6 +460,10 @@ _ERROR_MESSAGES: dict[str, Any] = {
         f"The XLSX package uses an unsupported or non-standard part ({p.get('part', '')}: {p.get('reason', '')}). "
         "Re-save the file in Excel and try again."
     ),
+    "xlsx_active_content": lambda p: (
+        "The workbook contains VBA macros, ActiveX controls, or embedded OLE objects, which are not read "
+        "for security reasons. Remove them and save as a normal .xlsx, or convert the sheet to CSV."
+    ),
 }
 
 
