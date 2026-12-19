@@ -90,12 +90,12 @@ def test_aux_parts_and_sheet_count_are_bounded(monkeypatch: pytest.MonkeyPatch) 
     assert excinfo.value.code == "xlsx_aux_too_large"
 
     monkeypatch.setattr(cleaning, "MAX_AUX_ELEMENTS", 1_000_000)
-    monkeypatch.setattr(cleaning, "MAX_AUX_TEXT_BYTES", 10)
+    monkeypatch.setattr(cleaning, "MAX_MANIFEST_BYTES", 100)
     with pytest.raises(TableError) as excinfo:
         cleaning.load_table("aux.xlsx", data)
     assert excinfo.value.code == "xlsx_aux_too_large"
 
-    monkeypatch.setattr(cleaning, "MAX_AUX_TEXT_BYTES", 32 * 1024 * 1024)
+    monkeypatch.setattr(cleaning, "MAX_MANIFEST_BYTES", 8 * 1024 * 1024)
     monkeypatch.setattr(cleaning, "MAX_SHEETS", 1)
     workbook2 = Workbook()
     workbook2.active.title = "A"

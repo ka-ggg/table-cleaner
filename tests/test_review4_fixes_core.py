@@ -140,5 +140,5 @@ def test_removed_sample_values_are_truncated_and_new_defaults_exact() -> None:
     assert cleaning.MAX_XML_TEXT_BYTES == 32 * 1024 * 1024
     assert cleaning.MAX_AUX_ELEMENTS == 100_000
     assert cleaning.MAX_AUX_TEXT_BYTES == 16 * 1024 * 1024
-    assert cleaning.MAX_MANIFEST_BYTES == 512 * 1024
+    assert cleaning.MAX_MANIFEST_BYTES == 8 * 1024 * 1024
     assert cleaning.MAX_SHEETS == 256

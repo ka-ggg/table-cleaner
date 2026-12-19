@@ -61,7 +61,7 @@ def test_manifest_stream_guards_entities_duplicates_and_size() -> None:
         lambda xml: b'<!DOCTYPE foo [<!ENTITY x "y">]>\n' + xml,
     )
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("doctype.xlsx", doctype)
+        cleaning.load_table("doctype.xlsx", doctype, sheet="S")
     assert excinfo.value.code == "xlsx_unsupported_part"
 
     def duplicate_override(xml: bytes) -> bytes:
@@ -92,7 +92,7 @@ def test_manifest_stream_guards_entities_duplicates_and_size() -> None:
         monkeypatch.undo()
 
 
-def test_relationship_type_whitelist_and_drawing_bin_rejected() -> None:
+def test_relationship_type_and_unread_drawing_parts_policy() -> None:
     base = _workbook()
     bad_type = _mutate(
         base,
@@ -106,13 +106,13 @@ def test_relationship_type_whitelist_and_drawing_bin_rejected() -> None:
     rels = (
         b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         b'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/x.bin"/>'
+        b'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.invalid/" TargetMode="External"/>'
+        b'<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/x.bin"/>'
         b"</Relationships>"
     )
-    bad_drawing = _add(_add(base, "xl/worksheets/_rels/sheet1.xml.rels", rels), "xl/drawings/x.bin", b"<x/>")
-    with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("drawbin.xlsx", bad_drawing)
-    assert excinfo.value.code == "xlsx_unsupported_part"
+    with_drawing = _add(_add(base, "xl/worksheets/_rels/sheet1.xml.rels", rels), "xl/drawings/x.bin", b"x")
+    loaded = cleaning.load_table("drawbin.xlsx", with_drawing, sheet="S")
+    assert loaded.df.shape == (1, 1)
 
 
 def test_budgets_scale_with_limits_and_selected_sheet_counts_attributes(monkeypatch: pytest.MonkeyPatch) -> None:

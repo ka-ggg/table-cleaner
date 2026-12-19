@@ -27,9 +27,9 @@ to any third party.
   200 columns, 20,000 cell elements/cells, single-cell text and headers up to 32,767
   characters (computed results up to 100 digits), shared-string expansion up to 32 MB, export
   payload up to 50 MB, non-worksheet XML parts aggregated <= 75,000 elements/110,000 attributes/20 MB
-  text (scaled with limits; manifest parts <= 512 KB each), at most 256 worksheets, XLSX uncompressed size
+  text (scaled with limits; manifest parts <= 8 MB each), at most 256 worksheets, XLSX uncompressed size
   up to 16 MB, `header_row` 1..10,000, up to 500 rule lines,
-  parameter input up to 64 KB, report output up to 512 KB, and a 30-second total processing
+  parameter input up to 64 KB, report output up to 8 MB, and a 30-second total processing
   timeout. Exceeding a limit returns an English error and no partial output file;
   data is not silently truncated. Preflight is scoped to the selected sheet. Removed-row samples
   follow column lineage (deleted columns never leak, even if a computed/renamed column reuses the

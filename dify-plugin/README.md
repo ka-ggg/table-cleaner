@@ -47,8 +47,8 @@ File size <= 10 MB (declared upload size is rejected before download when availa
 cell <= 32,767 characters (headers and renamed columns included); computed results <= 100
 digits; shared-string/inline text expansion <= 32 MB; export payload <= 50 MB; XLSX non-worksheet XML parts aggregated <= 75,000 elements / 110,000 attributes / 20 MB text
 (scaled with limits; aux parts <= 100,000 elements each; <= 256 files in package); worksheets
-<= 256; XLSX uncompressed size <= 16 MB; manifest parts <= 512 KB each; `header_row` 1..10,000; total rule lines across rule parameters
-<= 500; parameter text <= 64 KB; report output <= 512 KB; processing timeout 30 seconds total
+<= 256; XLSX uncompressed size <= 16 MB; manifest parts <= 8 MB each; `header_row` 1..10,000; total rule lines across rule parameters
+<= 500; parameter text <= 64 KB; report output <= 8 MB; processing timeout 30 seconds total
 (preflight, read, clean and export share one deadline). Column refs use Excel's 1-3 letters
 (case-insensitive); duplicate cells/rows in a worksheet are rejected; output cells after
 computed columns are re-checked against the cell limit. Files are processed in memory and the

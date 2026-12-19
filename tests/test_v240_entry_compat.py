@@ -120,6 +120,7 @@ def test_polars_engine_matches_pandas_and_really_executes(monkeypatch: pytest.Mo
     pandas_result = cleaning.clean_bytes("订单.csv", data, options, engine="pandas")
     polars_result = cleaning.clean_bytes("订单.csv", data, options, engine="polars")
     assert polars_result.data == pandas_result.data
+
     def normalize(value: str) -> str:
         return re.sub(r"\d{4}-\d{6}", "<ts>", value)
 

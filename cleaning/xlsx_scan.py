@@ -130,19 +130,54 @@ def _resolve_rel(base_dir: str, target: str) -> str:
 
 
 class _SafeStream:
-    """读取 XML 流时拒绝 DOCTYPE/ENTITY，并按字节上限截断（防整树/实体炸弹）。"""
+    """流式 XML 守卫：UTF-8 编码、DTD/实体、单标签/属性字节上限与解压字节上限。"""
 
-    def __init__(self, inner, part: str, max_bytes: int | None = None) -> None:
+    def __init__(
+        self,
+        inner,
+        part: str,
+        max_bytes: int | None = None,
+        *,
+        max_tag_bytes: int | None = 65_536,
+        max_quote_bytes: int | None = None,
+    ) -> None:
         self.inner = inner
         self.part = part
         self.max_bytes = max_bytes
+        self.max_tag_bytes = max_tag_bytes
+        self.max_quote_bytes = max_quote_bytes
         self.total = 0
         self.tail = b""
+        self.checked_encoding = False
+        self.state = 0  # 0 text, 1 tag, 2 single quote, 3 double quote
+        self.quote = 0
+        self.tag_len = 0
+        self.tag_bytes = 0
+        self.quote_bytes = 0
+
+    def _check_encoding(self, data: bytes) -> None:
+        self.checked_encoding = True
+        if data.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in data[:1024]:
+            raise TableError(
+                f"XLSX 部件「{self.part}」不是 UTF-8 编码的 XML，已拒绝解析。",
+                code="xlsx_unsupported_part",
+                params={"part": self.part, "reason": "non-UTF-8 XML encoding"},
+            )
+        head = data[:1024]
+        match = re.search(rb"encoding\s*=\s*['\"]([^'\"]+)['\"]", head, re.IGNORECASE)
+        if match and match.group(1).lower() not in (b"utf-8", b"utf8"):
+            raise TableError(
+                f"XLSX 部件「{self.part}」声明了非 UTF-8 编码，已拒绝解析。",
+                code="xlsx_unsupported_part",
+                params={"part": self.part, "reason": "non-UTF-8 declared encoding"},
+            )
 
     def read(self, size: int = -1) -> bytes:
         data = self.inner.read(size)
         if not data:
             return data
+        if not self.checked_encoding:
+            self._check_encoding(data)
         self.total += len(data)
         if self.max_bytes is not None and self.total > self.max_bytes:
             raise _aux_too_large(self.part, "bytes", self.total, self.max_bytes)
@@ -154,6 +189,41 @@ class _SafeStream:
                 params={"part": self.part, "reason": "DTD/entity declaration"},
             )
         self.tail = probe[-16:]
+        if self.max_tag_bytes is not None or self.max_quote_bytes is not None:
+            for byte in data:
+                if self.state == 0:
+                    if byte == 60:  # <
+                        self.state = 1
+                        self.tag_len = 1
+                        self.tag_bytes += 1
+                        if self.max_tag_bytes is not None and self.tag_bytes > self.max_tag_bytes:
+                            raise _aux_too_large(self.part, "tag_bytes", self.tag_bytes, self.max_tag_bytes)
+                    elif byte == 0:
+                        raise TableError(
+                            f"XLSX 部件「{self.part}」包含 NUL 字节，已拒绝解析。",
+                            code="xlsx_unsupported_part",
+                            params={"part": self.part, "reason": "NUL byte"},
+                        )
+                elif self.state == 1:
+                    self.tag_len += 1
+                    self.tag_bytes += 1
+                    if self.max_tag_bytes is not None and self.tag_bytes > self.max_tag_bytes:
+                        raise _aux_too_large(self.part, "tag_bytes", self.tag_bytes, self.max_tag_bytes)
+                    if byte in (39, 34):
+                        self.quote = byte
+                        self.state = 2 if byte == 39 else 3
+                    elif byte == 62:  # >
+                        self.state = 0
+                        self.tag_bytes = 0
+                else:
+                    self.tag_bytes += 1
+                    self.quote_bytes += 1
+                    if self.max_tag_bytes is not None and self.tag_bytes > self.max_tag_bytes:
+                        raise _aux_too_large(self.part, "tag_bytes", self.tag_bytes, self.max_tag_bytes)
+                    if self.max_quote_bytes is not None and self.quote_bytes > self.max_quote_bytes:
+                        raise _aux_too_large(self.part, "quote_bytes", self.quote_bytes, self.max_quote_bytes)
+                    if byte == self.quote:
+                        self.state = 1
         return data
 
     def close(self) -> None:
@@ -167,10 +237,7 @@ class _SafeStream:
 
 
 def _scaled_xml_budgets(lim: Limits) -> tuple[int, int, int, int]:
-    """按 Limits 分层计算聚合/单表 XML 预算（与 256MB 运行时校准）。
-
-    返回 (elements, attributes, text_bytes, aux_part_elements)。
-    """
+    """按 Limits 分层计算聚合/单表 XML 预算（与 256MB 运行时校准）。"""
     elements = min(
         current_max_xml_elements(),
         max(10_000, lim.max_cells * 3 + lim.max_rows + 5_000),
@@ -187,21 +254,39 @@ def _scaled_xml_budgets(lim: Limits) -> tuple[int, int, int, int]:
     return elements, attrs, text_bytes, aux_elements
 
 
-def _iter_xml(archive: zipfile.ZipFile, part: str, max_bytes: int | None, deadline, callback=None):
-    """流式 iterparse 一个部件：安全流、预算字节、回调收集、周期 root.clear()。"""
+def _iter_xml(
+    archive: zipfile.ZipFile,
+    part: str,
+    max_bytes: int | None,
+    deadline: Deadline | None,
+    callback=None,
+    *,
+    start_callback=None,
+    max_depth: int = 64,
+    max_tag_bytes: int | None = 65_536,
+    max_quote_bytes: int | None = None,
+):
+    """流式 iterparse：start 计数/深度上限、UTF-8/DTD/标签字节守卫、周期 root.clear()。"""
     try:
         inner = archive.open(part)
     except KeyError as exc:
         raise TableError(f"XLSX 缺少部件「{part}」。", code="xlsx_corrupt") from exc
-    with _SafeStream(inner, part, max_bytes) as safe:
+    with _SafeStream(inner, part, max_bytes, max_tag_bytes=max_tag_bytes, max_quote_bytes=max_quote_bytes) as safe:
         root = None
+        depth = 0
         events = 0
         try:
             for event, elem in ET.iterparse(safe, events=("start", "end")):
                 if event == "start":
                     if root is None:
                         root = elem
+                    depth += 1
+                    if depth > max_depth:
+                        raise _aux_too_large(part, "xml_depth", depth, max_depth)
+                    if start_callback is not None:
+                        start_callback(elem)
                 else:
+                    depth -= 1
                     if callback is not None:
                         callback(elem)
                     elem.clear()
@@ -218,25 +303,15 @@ def _iter_xml(archive: zipfile.ZipFile, part: str, max_bytes: int | None, deadli
     return events
 
 
-def _guard_xml_bytes(archive: zipfile.ZipFile, part: str) -> None:
-    """未选工作表只做包级 DTD/实体守卫，不做内容预算（包级字节上限已单独检查）。"""
-    with _SafeStream(archive.open(part), part, None) as stream:
-        while stream.read(65536):
-            pass
-
-
 def _preflight_package(
     archive: zipfile.ZipFile, limits: Limits | None = None, deadline: Deadline | None = None
 ) -> None:
-    """部件清单与 openpyxl 语义对齐 + 分层聚合预算（流式、防实体炸弹）。"""
+    """对齐 openpyxl 读取集：ZIP/编码/DTD/深度/字节守卫 + 只预算实际读取的部件。"""
     lim = limits or current_limits()
     infos = archive.infolist()
     limit_zip = current_max_zip_entries()
     if len(infos) > limit_zip:
         raise _aux_too_large("zip", "entries", len(infos), limit_zip)
-    total_compressed_size = sum(info.file_size for info in infos)
-    if total_compressed_size > lim.max_xlsx_uncompressed_bytes:
-        raise _aux_too_large("zip", "bytes", total_compressed_size, lim.max_xlsx_uncompressed_bytes)
     names: list[str] = []
     seen_names: set[str] = set()
     for info in infos:
@@ -245,12 +320,38 @@ def _preflight_package(
             raise _unsupported_part(name, "duplicate zip entry")
         if name.startswith("/") or "\\" in name or ".." in name.split("/"):
             raise _unsupported_part(name, "unsafe path")
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise _unsupported_part(name, "compression must be STORED or DEFLATE")
+        if info.flag_bits & 0x1:
+            raise _unsupported_part(name, "encrypted zip entry")
         seen_names.add(name)
         names.append(name)
+
+    # 实际解压字节总量（不信任声明 file_size）
+    actual_total = 0
+    limit_bytes = lim.max_xlsx_uncompressed_bytes
+    for info in infos:
+        try:
+            with archive.open(info, "r") as stream:
+                while True:
+                    chunk = stream.read(65536)
+                    if not chunk:
+                        break
+                    actual_total += len(chunk)
+                    if actual_total > limit_bytes:
+                        raise _aux_too_large("zip", "bytes", actual_total, limit_bytes)
+        except TableError:
+            raise
+        except Exception as exc:
+            raise TableError(
+                "XLSX 无法打开：压缩包损坏或使用了不支持的压缩方式。",
+                code="xlsx_corrupt",
+            ) from exc
 
     ct_name = "[Content_Types].xml"
     if ct_name not in seen_names:
         raise TableError("XLSX 无法打开：缺少 [Content_Types].xml，文件可能已损坏。", code="xlsx_corrupt")
+    manifest_cap = min(current_max_manifest_bytes(), lim.max_xlsx_uncompressed_bytes)
     overrides: dict[str, str] = {}
 
     def collect_override(elem) -> None:
@@ -260,7 +361,7 @@ def _preflight_package(
                 raise _unsupported_part(part, "duplicate content type override")
             overrides[part] = (elem.get("ContentType") or "").lower()
 
-    _iter_xml(archive, ct_name, current_max_manifest_bytes(), deadline, collect_override)
+    _iter_xml(archive, ct_name, manifest_cap, deadline, collect_override)
     for part, ctype in overrides.items():
         if "sheet.main+xml" in ctype or "macroenabled.main+xml" in ctype:
             if part != "xl/workbook.xml":
@@ -277,135 +378,61 @@ def _preflight_package(
         elif ctype.endswith("theme+xml"):
             if not re.fullmatch(r"xl/theme/theme\d+\.xml", part) or part not in seen_names:
                 raise _unsupported_part(part, "theme must be xl/theme/themeN.xml")
-        elif ctype.endswith("chartsheet+xml"):
-            if not re.fullmatch(r"xl/chartsheets/[^/]+\.xml", part) or part not in seen_names:
-                raise _unsupported_part(part, "chartsheet must be xl/chartsheets/*.xml")
-        elif ctype.endswith("drawing+xml"):
-            if not re.fullmatch(r"xl/drawings/[^/]+\.xml", part) or part not in seen_names:
-                raise _unsupported_part(part, "drawing must be xl/drawings/*.xml")
-        elif ctype.endswith("chart+xml"):
-            if not re.fullmatch(r"xl/charts/[^/]+\.xml", part) or part not in seen_names:
-                raise _unsupported_part(part, "chart must be xl/charts/*.xml")
     if "xl/workbook.xml" not in seen_names:
         raise TableError("XLSX 无法打开：找不到工作簿部件 xl/workbook.xml。", code="xlsx_corrupt")
 
-    rel_whitelist = {
-        "officeDocument",
-        "worksheet",
-        "chartsheet",
-        "styles",
-        "sharedStrings",
-        "theme",
-        "drawing",
-        "chart",
-        "chartStyle",
-        "chartColorStyle",
-        "chartUserShapes",
-        "image",
-        "hyperlink",
-        "vmlDrawing",
-        "comments",
-        "threadedComment",
-        "table",
-        "printerSettings",
-        "calcChain",
-        "metadata",
-        "customXml",
-        "core-properties",
-        "extended-properties",
-        "custom-properties",
-        "customProperty",
-        "thumbnail",
-        "externalLink",
-        "oleObject",
-        "package",
-        "pivotTable",
-        "pivotCacheDefinition",
-        "pivotCacheRecords",
-        "queryTable",
-        "connections",
-        "customXmlProps",
-        "control",
-        "ctrlProp",
-        "slice",
-        "slicer",
-    }
-    strict_patterns = {
-        "officeDocument": r"xl/workbook\.xml",
-        "worksheet": r"xl/worksheets/[^/]+\.xml",
-        "chartsheet": r"xl/chartsheets/[^/]+\.xml",
-        "styles": r"xl/styles\.xml",
-        "sharedStrings": r"xl/sharedStrings\.xml",
-        "theme": r"xl/theme/theme\d+\.xml",
-        "drawing": r"xl/drawings/[^/]+\.xml",
-        "chart": r"xl/charts/[^/]+\.xml",
-        "vmlDrawing": r"xl/drawings/[^/]+\.vml",
-        "table": r"xl/tables/[^/]+\.xml",
-        "comments": r"xl/comments[^/]*\.xml",
-        "threadedComment": r"xl/threadedComments/[^/]+\.xml",
-        "image": r"xl/media/[^/]+",
-        "core-properties": r"docProps/core\.xml",
-        "extended-properties": r"docProps/app\.xml",
-        "custom-properties": r"docProps/custom\.xml",
-        "thumbnail": r"docProps/[^/]+",
-        "calcChain": r"xl/calcChain\.xml",
-        "metadata": r"xl/metadata\.xml",
-        "connections": r"xl/connections\.xml",
-    }
-    workbook_rels: dict[str, str] = {}
-    for rels_name in [name for name in names if name.endswith(".rels")]:
-        if rels_name == "_rels/.rels":
+    root_rels_name = "_rels/.rels"
+    wb_rels_name = "xl/_rels/workbook.xml.rels"
+    root_rels: list[tuple[str, str, str, str]] = []
+    workbook_rels: dict[str, tuple[str, str, str]] = {}
+    rels_names = [name for name in names if name.endswith(".rels")]
+    for rels_name in rels_names:
+        if rels_name == root_rels_name:
             base = ""
         else:
             folder, filename = posixpath.split(rels_name)
-            if posixpath.basename(folder) != "_rels" or not filename.endswith(".rels"):
-                raise _unsupported_part(rels_name, "rels must live under _rels/")
-            base = posixpath.dirname(folder)
-            owner = posixpath.join(base, filename[:-5])
-            if owner not in seen_names:
-                raise _unsupported_part(rels_name, "relationship owner part is missing")
+            base = posixpath.dirname(folder) if posixpath.basename(folder) == "_rels" else ""
+            if rels_name == wb_rels_name:
+                base = "xl"
         seen_ids: set[str] = set()
 
-        def collect_rel(elem, base=base, rels_name=rels_name, seen_ids=seen_ids) -> None:
+        def collect_rel(elem, rels_name=rels_name, base=base, seen_ids=seen_ids) -> None:
             if _local(elem.tag) != "Relationship":
                 return
             rid = elem.get("Id") or ""
             if not rid or rid in seen_ids:
                 raise _unsupported_part(rels_name, "duplicate or empty relationship Id")
             seen_ids.add(rid)
-            if elem.get("TargetMode") == "External":
-                raise _unsupported_part(rels_name, "external relationship")
+            if rels_name not in (root_rels_name, wb_rels_name):
+                return
             rtype = elem.get("Type") or ""
             suffix = rtype.rsplit("/", 1)[-1]
-            if suffix not in rel_whitelist:
-                raise _unsupported_part(rels_name, f"unsupported relationship type {suffix}")
             target = elem.get("Target") or ""
+            target_mode = elem.get("TargetMode") or ""
             resolved = _resolve_rel(base, target)
-            if resolved not in seen_names:
-                raise _unsupported_part(resolved, f"missing relationship target ({suffix})")
-            pattern = strict_patterns.get(suffix)
-            if pattern is not None:
-                if not re.fullmatch(pattern, resolved):
-                    raise _unsupported_part(resolved, f"{suffix} target not in canonical location")
-            elif suffix not in ("core-properties", "extended-properties", "custom-properties", "thumbnail"):
-                if resolved.startswith(("xl/", "docProps/", "customXml/")) is False:
-                    raise _unsupported_part(resolved, f"{suffix} target outside package parts")
-            if rels_name == "xl/_rels/workbook.xml.rels":
-                workbook_rels[rid] = suffix
+            if rels_name == root_rels_name:
+                root_rels.append((rid, suffix, resolved, target_mode))
+            else:
+                workbook_rels[rid] = (suffix, resolved, target_mode)
 
-        _iter_xml(archive, rels_name, current_max_manifest_bytes(), deadline, collect_rel)
-        if rels_name == "xl/_rels/workbook.xml.rels":
-            for rid, suffix in workbook_rels.items():
-                if suffix not in (
-                    "worksheet",
-                    "chartsheet",
-                    "styles",
-                    "sharedStrings",
-                    "theme",
-                    "calcChain",
-                    "metadata",
-                ):
-                    raise _unsupported_part(rels_name, f"workbook relationship type {suffix} unsupported")
+        _iter_xml(archive, rels_name, manifest_cap, deadline, collect_rel)
+
+    for rid, suffix, resolved, mode in root_rels:
+        if suffix == "officeDocument" and (mode == "External" or resolved != "xl/workbook.xml"):
+            raise _unsupported_part(resolved, "workbook relationship must target xl/workbook.xml")
+    for rid, (suffix, resolved, mode) in workbook_rels.items():
+        if suffix in ("worksheet", "chartsheet"):
+            pattern = r"xl/worksheets/[^/]+\.xml" if suffix == "worksheet" else r"xl/chartsheets/[^/]+\.xml"
+            if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
+                raise _unsupported_part(resolved, f"{suffix} target must be canonical")
+        elif suffix in ("styles", "sharedStrings", "theme"):
+            pattern = {
+                "styles": r"xl/styles\.xml",
+                "sharedStrings": r"xl/sharedStrings\.xml",
+                "theme": r"xl/theme/theme\d+\.xml",
+            }[suffix]
+            if mode == "External" or not re.fullmatch(pattern, resolved) or resolved not in seen_names:
+                raise _unsupported_part(resolved, f"{suffix} target must be canonical")
 
     def collect_sheet_ids(elem) -> None:
         if _local(elem.tag) == "sheet":
@@ -416,50 +443,58 @@ def _preflight_package(
                     break
             if not rid or rid not in workbook_rels:
                 raise _unsupported_part("xl/workbook.xml", "sheet r:id missing from workbook relationships")
-            if workbook_rels[rid] not in ("worksheet", "chartsheet"):
-                raise _unsupported_part("xl/workbook.xml", f"sheet r:id points to {workbook_rels[rid]} relationship")
+            suffix = workbook_rels[rid][0]
+            if suffix not in ("worksheet", "chartsheet"):
+                raise _unsupported_part("xl/workbook.xml", f"sheet r:id points to {suffix} relationship")
 
-    _iter_xml(archive, "xl/workbook.xml", current_max_manifest_bytes(), deadline, collect_sheet_ids)
-    if not any(suffix == "worksheet" for suffix in workbook_rels.values()):
+    _iter_xml(archive, "xl/workbook.xml", manifest_cap, deadline, collect_sheet_ids)
+    if not any(suffix == "worksheet" for suffix, _, _ in workbook_rels.values()):
         raise TableError("XLSX 无法打开：工作簿里没有工作表。", code="xlsx_corrupt")
 
     max_elements, max_attrs, max_text, aux_elements = _scaled_xml_budgets(lim)
-    xml_parts = [
-        name
-        for name in names
-        if name.endswith((".xml", ".rels", ".vml")) or overrides.get(name, "").endswith(("xml", "+xml"))
-    ]
+    core_parts = {"xl/workbook.xml"}
+    if "xl/styles.xml" in seen_names:
+        core_parts.add("xl/styles.xml")
+    for suffix, resolved, _ in workbook_rels.values():
+        if suffix == "theme" and resolved in seen_names:
+            core_parts.add(resolved)
     total_elements = 0
     total_attrs = 0
     total_text = 0
-    for part in xml_parts:
-        ctype = overrides.get(part, "")
-        is_worksheet = ctype.endswith("worksheet+xml") or part.startswith("xl/worksheets/")
-        if is_worksheet:
-            _guard_xml_bytes(archive, part)
-            continue
-        part_elements = 0
-        part_is_shared = part == "xl/sharedStrings.xml"
+    for part in sorted(core_parts):
+        state = {"elements": 0}
 
-        def collect_metrics(elem, part=part, part_is_shared=part_is_shared) -> None:
-            nonlocal total_elements, total_attrs, total_text, part_elements
-            part_elements += 1
+        def start_count(elem, part=part, state=state) -> None:
+            nonlocal total_elements, total_attrs, total_text
+            state["elements"] += 1
             total_elements += 1
             total_attrs += len(elem.attrib)
             if total_elements > max_elements:
                 raise _aux_too_large("package", "elements", total_elements, max_elements)
             if total_attrs > max_attrs:
                 raise _aux_too_large("package", "attributes", total_attrs, max_attrs)
-            if not part_is_shared and part_elements > aux_elements:
-                raise _aux_too_large(part, "elements", part_elements, aux_elements)
-            text_bytes = sum(len(str(k).encode("utf-8")) + len(str(v).encode("utf-8")) for k, v in elem.attrib.items())
-            if elem.text:
-                text_bytes += len(elem.text.encode("utf-8"))
-            total_text += text_bytes
+            if state["elements"] > aux_elements:
+                raise _aux_too_large(part, "elements", state["elements"], aux_elements)
+            total_text += sum(len(str(k).encode("utf-8")) + len(str(v).encode("utf-8")) for k, v in elem.attrib.items())
             if total_text > max_text:
                 raise _aux_too_large("package", "text_bytes", total_text, max_text)
 
-        _iter_xml(archive, part, current_max_aux_text_bytes(), deadline, collect_metrics)
+        def end_text(elem) -> None:
+            nonlocal total_text
+            if elem.text:
+                total_text += len(elem.text.encode("utf-8"))
+                if total_text > max_text:
+                    raise _aux_too_large("package", "text_bytes", total_text, max_text)
+
+        _iter_xml(
+            archive,
+            part,
+            manifest_cap if part == "xl/workbook.xml" else lim.max_xlsx_uncompressed_bytes,
+            deadline,
+            end_text,
+            start_callback=start_count,
+            max_quote_bytes=max_text,
+        )
 
 
 def _read_shared_strings(
@@ -474,16 +509,10 @@ def _read_shared_strings(
     if name not in archive.namelist():
         return chars, byte_lens, non_space
     max_xml_elements, _, max_xml_text, _ = _scaled_xml_budgets(lim)
-    limit_elements = max(current_max_aux_elements(), lim.max_cells * 8)
-    limit_bytes = max(current_max_aux_text_bytes(), max_xml_text)
-    info = archive.getinfo(name)
-    if info.file_size > limit_bytes:
-        raise _aux_too_large(name, "bytes", info.file_size, limit_bytes)
-    elements = 0
-    text_bytes = 0
     root = None
+    depth = 0
     try:
-        with _SafeStream(archive.open(name), name, current_max_aux_text_bytes()) as stream:
+        with _SafeStream(archive.open(name), name, None, max_quote_bytes=max_xml_text) as stream:
             si_chars = 0
             si_bytes = 0
             si_non_space = False
@@ -491,9 +520,9 @@ def _read_shared_strings(
             for event, elem in ET.iterparse(stream, events=("start", "end")):
                 tag = _local(elem.tag)
                 if event == "start":
-                    elements += 1
-                    if elements > limit_elements:
-                        raise _aux_too_large(name, "elements", elements, limit_elements)
+                    depth += 1
+                    if depth > 64:
+                        raise _aux_too_large(name, "xml_depth", depth, 64)
                     if tag == "si":
                         si_chars = 0
                         si_bytes = 0
@@ -501,6 +530,7 @@ def _read_shared_strings(
                     if root is None:
                         root = elem
                 else:
+                    depth -= 1
                     if tag == "t":
                         text = elem.text or ""
                         byte_count = len(text.encode("utf-8"))
@@ -508,9 +538,6 @@ def _read_shared_strings(
                         si_bytes += byte_count
                         if text.strip():
                             si_non_space = True
-                        text_bytes += byte_count
-                        if text_bytes > limit_bytes:
-                            raise _aux_too_large(name, "text_bytes", text_bytes, limit_bytes)
                     elif tag == "si":
                         chars.append(min(si_chars, 0xFFFFFFFF))
                         byte_lens.append(min(si_bytes, 0xFFFFFFFF))
@@ -619,10 +646,14 @@ def _scan_xlsx_sheet_stats(
         return row_number
 
     root = None
+    depth = 0
     try:
         for event, elem in ET.iterparse(stream, events=("start", "end")):
             tag = _local(elem.tag)
             if event == "start":
+                depth += 1
+                if depth > 64:
+                    raise _aux_too_large(source, "xml_depth", depth, 64)
                 if root is None:
                     root = elem
                 sheet_elements += 1
@@ -766,6 +797,8 @@ def _scan_xlsx_sheet_stats(
                     if row_has_content and rows > header_rows:
                         data_content_rows += 1
                     elem.clear()
+            if event == "end":
+                depth -= 1
             events += 1
             if root is not None and (events & 1023) == 0:
                 root.clear()
@@ -877,7 +910,8 @@ def _scan_part_stats(
     source = f"这份 XLSX 的工作表「{label}」（{part.rsplit('/', 1)[-1]}，文件共 {total} 个工作表）"
     if shared is None:
         shared = _read_shared_strings(archive, deadline, lim)
-    with archive.open(part) as stream:  # 只读需要的字节，不整个读进内存
+    _, _, max_text, _ = _scaled_xml_budgets(lim)
+    with _SafeStream(archive.open(part), part, lim.max_xlsx_uncompressed_bytes, max_quote_bytes=max_text) as stream:
         rows, cols, content_rows = _scan_xlsx_sheet_stats(
             stream, source, XLSX_ONE_SHEET_HINT, lim, header_rows, deadline, shared
         )
