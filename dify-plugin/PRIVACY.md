@@ -22,10 +22,13 @@ to any third party.
 - **CSV formula protection:** Exported CSV files enable formula-injection protection by default
   (`quote` mode), and XLSX cells beginning with formula characters are written as text. Users can
   change the CSV mode explicitly; disabling it is their own choice.
-- **Limits:** To protect the managed runtime, processing is bounded: files up to 10 MB, tables
-  up to 100,000 rows, 1,000 columns, and 1,000,000 cells, XLSX uncompressed size up to 100 MB,
-  and a 30-second processing timeout. Exceeding a limit returns an English error and no partial
-  output file.
+- **Limits:** To protect the managed runtime, processing is bounded: files up to 10 MB (declared
+  upload size is checked before download), tables up to 100,000 rows, 1,000 columns, and
+  1,000,000 cells, single-cell text up to 32,767 characters, XLSX uncompressed size up to
+  100 MB, `header_row` 1..10,000, up to 500 rule lines, and a 30-second total processing timeout.
+  Exceeding a limit returns an English error and no partial output file; data is not silently
+  truncated. Removed-row samples and warnings omit values of dropped columns and do not include
+  original cell values in conversion warnings.
 
 If you have questions about this policy, open an issue at
 <https://github.com/ka-ggg/table-cleaner/issues>.

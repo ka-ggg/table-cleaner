@@ -23,6 +23,17 @@
 - **已知限制**：M2 真实 Dify 环境端到端、`minimum_dify_version`、`create_blob_message` meta 行为与
   `network.domains` 未在真实 Dify 验证；M4 公开提交前需用户确认插件名/账号/联系方式与对外口径。
 
+### 修复（PR #26 多棱镜审查阻塞项）
+
+- 列名列表参数不再删除全角 `＝`（`drop_columns="a＝b"` 只精确匹配列名；匹配不上给警告）；
+  改名对含全角 `＝` 的列名也支持用 ASCII `=` 分隔。
+- 重命名产生重复目标列名（`a=x, b=x`）时抛 `duplicate_rename_target` 明确报错，不再导出重复列/XLSX 崩溃。
+- 脱敏：`removed_sample` 只保留最终仍存在的列（已删列不带出原值，改名映射为新列名）；转换失败警告不再带原值样例。
+- XLSX 预检改用流式 XML 扫描：无 `r` 属性单元格按同行顺序计列，覆盖 `sharedStrings.xml` 与内联文本；新增单格字符上限 `MAX_CELL_CHARS`（默认 32767，环境变量可调），超限读取与 XLSX 导出均明确报错不截断。
+- 删光所有列抛 `no_columns_after_clean`；清洗后剩 0 行输出仅表头文件并在报告中警告，`allow_empty=True` 让 `clean→inspect` 链路可继续读入表头文件（核心默认行为不变）。
+- 限额/超时：插件用上传元数据 `size` 在下载前预检 10 MB；`clean_bytes` 用单个 `Deadline` 覆盖读取/清洗/导出；插件新增 `header_row` 上界 10000 与规则总条数 500 上限。
+- 兼容与文档：`LoadedTable` / `CleanReport` 改为保持旧 4 元组解包的 tuple 子类（`notice_items` 为附加属性）；同步脚本清理目标前校验符号链接/文件类型/目录名；API.md、README、PRIVACY、工具 YAML 限额同步更新。
+
 ## [2.5.0] — 2026-11-21
 
 > 交互与发现性版本：**清洗语义、默认值、上限、公共 API、引擎与 DSL 均未变**，CLI / HTTP API /

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -101,15 +102,31 @@ def _sample_value(value: object) -> object:
     return str(value)
 
 
-def _removed_sample(removed: pd.DataFrame) -> tuple[dict[str, object], ...]:
-    """把 core 的被删样例行转成稳定、可 JSON 序列化的结构（原始数据行号从 1 起）。"""
+def _removed_sample(
+    removed: pd.DataFrame,
+    final_columns: Iterable[str],
+    rename: tuple[tuple[str, str], ...] = (),
+) -> tuple[dict[str, object], ...]:
+    """把被删样例行转成可 JSON 序列化的结构；只保留最终仍存在的列（已删列不带出原值）。"""
     if removed.empty:
         return ()
+    final_names = {str(column) for column in final_columns}
+    rename_map = {str(old): str(new) for old, new in rename}
     records: list[dict[str, object]] = []
-    value_columns = [column for column in removed.columns if column != "删除原因"]
     for index, row in removed.iterrows():
         reason_label = str(row.get("删除原因", ""))
-        values = {str(column): _sample_value(row[column]) for column in value_columns}
+        values: dict[str, object] = {}
+        for column in removed.columns:
+            if column == "删除原因":
+                continue
+            name = str(column)
+            if name in final_names:
+                target = name
+            elif rename_map.get(name, name) in final_names:
+                target = rename_map[name]
+            else:
+                continue  # 该列已被删除或未进入最终表，不带出原值
+            values[target] = _sample_value(row[column])
         records.append(
             {
                 "row_number": int(index) + 1,
@@ -132,6 +149,7 @@ def clean_bytes(
     limits: Limits | None = None,
     sheet: str | None = None,
     sample: int = 0,
+    allow_empty: bool = False,
     engine: str = "pandas",
 ) -> CleanResult:
     """清洗内存中的文件字节并导出，返回结果字节与报告素材。
@@ -150,6 +168,7 @@ def clean_bytes(
             code="invalid_export_format",
             params={"export_format": str(export_format)},
         )
+    deadline = Deadline(timeout)
     loaded = load_table(
         filename,
         data,
@@ -157,12 +176,17 @@ def clean_bytes(
         header_row=options.header_row,
         timeout=timeout,
         limits=limits,
+        allow_empty=allow_empty,
+        deadline=deadline,
     )
-    report = clean_table(loaded.df, options, sample=sample, deadline=Deadline(timeout), engine=engine)
+    deadline.check("清洗")
+    report = clean_table(loaded.df, options, sample=sample, deadline=deadline, engine=engine)
+    deadline.check("导出")
     if fmt == "xlsx":
         content = to_xlsx_bytes(report.df, number_mode=number_mode)
     else:
         content = to_csv_bytes(report.df, neutralize_formulas=formula_mode)
+    deadline.check("导出")
     return CleanResult(
         source=filename,
         filename=timestamped_name(filename, fmt),
@@ -177,7 +201,7 @@ def clean_bytes(
         step_items=report.step_items,
         notice_items=tuple(report.notice_items),
         load_notice_items=tuple(loaded.notice_items),
-        removed_sample=_removed_sample(report.removed),
+        removed_sample=_removed_sample(report.removed, report.df.columns, options.columns.rename),
     )
 
 
@@ -189,12 +213,21 @@ def inspect_bytes(
     timeout: float | None = None,
     limits: Limits | None = None,
     sheet: str | None = None,
+    allow_empty: bool = False,
 ) -> InspectResult:
     """只检查不清洗：返回行列、空值、重复行与可疑格式，不改动任何数据。
 
     ``sheet`` 只对 XLSX 有效（默认自动选第一张非空表），默认行为不变。
     """
-    loaded = load_table(filename, data, sheet=sheet, header_row=header_row, timeout=timeout, limits=limits)
+    loaded = load_table(
+        filename,
+        data,
+        sheet=sheet,
+        header_row=header_row,
+        timeout=timeout,
+        limits=limits,
+        allow_empty=allow_empty,
+    )
     counts = summarize(loaded.df)
     missing = {str(column): int(count) for column, count in find_missing(loaded.df).items()}
     suspicious = {

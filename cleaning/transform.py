@@ -498,7 +498,7 @@ def _conversion_notice(series: pd.Series, label: str, failed: int, hint: str, ta
     return Notice(
         "conversion_failed",
         message,
-        {"column": str(series.name), "target": target, "failed": failed, "examples": values},
+        {"column": str(series.name), "target": target, "failed": failed},
     )
 
 
@@ -518,11 +518,17 @@ def apply_transforms(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, li
     return out, [item.message for item in notices]
 
 
-def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.DataFrame, list[Notice]]:
+def _apply_transforms_detailed(
+    df: pd.DataFrame, ops: ColumnOps, deadline: Deadline | None = None
+) -> tuple[pd.DataFrame, list[Notice]]:
     if ops.is_empty():
         return df, []
     notices: list[Notice] = []
     out = df
+
+    def check_deadline() -> None:
+        if deadline is not None:
+            deadline.check("列变换")
 
     # 1. 删列（原列名）
     if ops.drop:
@@ -541,6 +547,7 @@ def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.Dat
 
     # 2. 类型转换（原列名；失败的位置保留原文并提示）
     for column in ops.to_number:
+        check_deadline()
         if column not in out.columns:
             notices.append(
                 Notice(
@@ -558,6 +565,7 @@ def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.Dat
                 _conversion_notice(out[column], "转数字", failed, "；需要的话请手工修正这些格子。", "number")
             )
     for column in ops.to_date:
+        check_deadline()
         if column not in out.columns:
             notices.append(
                 Notice(
@@ -584,7 +592,9 @@ def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.Dat
     # 3. 重命名（重名或撞已有列名时跳过，避免两列同名）
     if ops.rename:
         mapping: dict[str, str] = {}
+        target_owner: dict[str, str] = {}
         for old, new in ops.rename:
+            check_deadline()
             if old not in out.columns:
                 notices.append(
                     Notice(
@@ -603,16 +613,26 @@ def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.Dat
                     )
                 )
                 continue
+            owner = target_owner.get(new)
+            if owner is not None and owner != old:
+                raise TableError(
+                    f"列名「{new}」被多个列同时改成同一个名字（{owner}、{old}）；请改成不同的新列名。",
+                    code="duplicate_rename_target",
+                    params={"target": new, "columns": [owner, old]},
+                )
+            target_owner[new] = old
             mapping[old] = new
         if mapping:
             out = out.rename(columns=mapping)
 
     # 4. 计算列（用重命名后的列名）
     for name, expr in ops.computed:
+        check_deadline()
         out = _add_computed_column_detailed(out, name, expr, notices)
 
     # 5. 列顺序：点名的列在前（保持用户给的顺序），其余按原顺序跟在后面
     if ops.order:
+        check_deadline()
         wanted = [name for name in ops.order if name in out.columns]
         missing = [name for name in ops.order if name not in out.columns]
         if wanted:
@@ -626,6 +646,19 @@ def _apply_transforms_detailed(df: pd.DataFrame, ops: ColumnOps) -> tuple[pd.Dat
                     {"columns": missing},
                 )
             )
+    check_deadline()
+    if out.shape[1] == 0:
+        raise TableError(
+            "所有列都被删除了，导出会得到空表；请至少保留一列。",
+            code="no_columns_after_clean",
+        )
+    duplicated = out.columns[out.columns.duplicated()].tolist()
+    if duplicated:
+        raise TableError(
+            f"列名重复（{'、'.join(str(name) for name in duplicated)}）；导出会失败，请用重命名改成唯一列名。",
+            code="duplicate_columns",
+            params={"columns": [str(name) for name in duplicated]},
+        )
     return out, notices
 
 
@@ -667,7 +700,7 @@ def clean_table(
     )
     if options.columns.is_empty():
         return report
-    transformed, transform_notices = _apply_transforms_detailed(report.df, options.columns)
+    transformed, transform_notices = _apply_transforms_detailed(report.df, options.columns, deadline)
     if deadline is not None:
         deadline.check("列变换")
     return CleanReport(

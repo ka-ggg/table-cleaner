@@ -55,6 +55,8 @@ MAX_ROWS = _ENV_DEFAULTS["max_rows"]
 MAX_COLS = _ENV_DEFAULTS["max_cols"]
 MAX_CELLS = _ENV_DEFAULTS["max_cells"]
 MAX_XLSX_UNCOMPRESSED_BYTES = _ENV_DEFAULTS["max_xlsx_uncompressed_bytes"]
+# 单个单元格文本长度上限（Excel 单元格硬上限 32767 字符；超过会静默截断/吃内存）
+MAX_CELL_CHARS = _env_int("TABLE_CLEANER_MAX_CELL_CHARS", 32_767)
 
 # Excel 格式本身的硬上限（不是本工具的策略，算导出时用）
 EXCEL_MAX_ROWS = 1_048_576
@@ -66,6 +68,14 @@ CHUNK_THRESHOLD_ROWS = _ENV_DEFAULTS["chunk_threshold_rows"]
 
 # 单次处理的硬超时（秒）；0 = 不限
 DEFAULT_TIMEOUT_SECONDS = _ENV_DEFAULTS["timeout_seconds"]
+
+
+def current_max_cell_chars() -> int:
+    """当前生效的单格字符上限（优先取 ``cleaning.MAX_CELL_CHARS``，便于测试覆盖）。"""
+    pkg = __import__(__package__ or "cleaning")
+    value = getattr(pkg, "MAX_CELL_CHARS", MAX_CELL_CHARS)
+    return value if isinstance(value, int) and value >= 1 else MAX_CELL_CHARS
+
 
 # HTTP API 雏形的进程内限制：任务只留在内存，不落盘、不排队。
 API_MAX_JOBS = _env_int("TABLE_CLEANER_API_MAX_JOBS", 20)

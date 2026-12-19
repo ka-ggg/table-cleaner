@@ -19,7 +19,7 @@ description:
     rows, cols, columns, missing (per-column missing count), duplicate_rows, suspicious
     (per-column leading_trailing_spaces/formula_like counts), sheet_name, warnings.
     Limits: file size <= 10 MB, rows <= 100000, columns <= 1000, cells <= 1000000,
-    XLSX uncompressed size <= 100 MB, timeout 30 seconds. Only single-sheet reading is
+    single cell <= 32767 characters, XLSX uncompressed size <= 100 MB, header_row 1..10000, total rule lines <= 500, timeout 30 seconds total. Only single-sheet reading is
     supported; for XLSX leave sheet empty to auto-select the first non-empty sheet.
 parameters:
   - name: file

@@ -34,6 +34,8 @@ PLUGIN_LIMITS = current_limits().with_overrides(
 )
 SAMPLE_LIMIT = 5
 MAX_EXPRESSION_CHARS = 200
+MAX_HEADER_ROW = 10_000
+MAX_RULE_ENTRIES = 500
 
 INSPECT_PARAMS = frozenset({"file", "sheet", "header_row"})
 CLEAN_PARAMS = frozenset(
@@ -116,6 +118,12 @@ def _read_upload_file(file_meta: object) -> tuple[str, bytes]:
             "`file` must be a .csv or .xlsx file. Save the table in one of these formats and upload it again.",
             code="unsupported_file_type",
         )
+    declared_size = getattr(file_meta, "size", None)
+    if isinstance(declared_size, int) and declared_size > PLUGIN_LIMITS.max_upload_bytes:
+        raise PluginError(
+            f"The file is too large ({declared_size / _MB:.1f} MB). The plugin limit is {PLUGIN_LIMITS.max_upload_mb} MB.",
+            code="file_too_large",
+        )
     try:
         raw = file_meta.blob  # type: ignore[attr-defined]
     except Exception as exc:
@@ -166,6 +174,8 @@ def _parse_header_row(parameters: dict[str, Any]) -> int:
         raise PluginError("`header_row` must be a whole number of 1 or greater.")
     if number < 1:
         raise PluginError("`header_row` must be 1 or greater (row numbers start at 1).")
+    if number > MAX_HEADER_ROW:
+        raise PluginError(f"`header_row` must be between 1 and {MAX_HEADER_ROW}.")
     return number
 
 
@@ -202,7 +212,7 @@ def _parse_column_list(parameters: dict[str, Any], name: str) -> tuple[str, ...]
         raise PluginError(f"`{name}` must be text with one column name per line.")
     names: list[str] = []
     for raw_line in raw.splitlines():
-        line = raw_line.replace("＝", "").strip()
+        line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
         if line not in names:
@@ -218,9 +228,11 @@ def _parse_pairs(parameters: dict[str, Any], name: str, example: str, *, compute
         raise PluginError(f"`{name}` must be text with one `{example}` entry per line.")
     pairs: list[tuple[str, str]] = []
     for lineno, raw_line in enumerate(raw.splitlines(), 1):
-        line = raw_line.replace("＝", "=").strip()
+        line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
+        if "=" not in line:
+            line = line.replace("＝", "=")
         if "=" not in line:
             raise PluginError(f"`{name}` line {lineno} is missing `=`; expected `{example}`.")
         left, right = (part.strip() for part in line.split("=", 1))
@@ -329,6 +341,19 @@ _ERROR_MESSAGES: dict[str, Any] = {
     ),
     "invalid_formula_mode": lambda p: f"`formula_mode` must be one of: quote, zwsp, off. Got {p.get('mode', '')!r}.",
     "invalid_number_mode": lambda p: f"`number_mode` must be one of: text, number. Got {p.get('mode', '')!r}.",
+    "duplicate_rename_target": lambda p: (
+        f'Renaming would create duplicate column "{p.get("target", "")}" from columns '
+        f"{', '.join(str(name) for name in p.get('columns', []))}. Use unique new column names."
+    ),
+    "duplicate_columns": lambda p: (
+        f"The output would contain duplicate columns: "
+        f"{', '.join(str(name) for name in p.get('columns', []))}. Rename them uniquely."
+    ),
+    "no_columns_after_clean": lambda p: "All columns were dropped. Keep at least one column in the output.",
+    "cell_too_large": lambda p: (
+        f"A cell contains {p.get('length', 0):,} characters, which exceeds the limit of "
+        f"{p.get('limit', 0):,} characters. Shorten the cell and try again."
+    ),
 }
 
 
@@ -582,6 +607,18 @@ def inspect_payload(result: Any) -> dict[str, Any]:
     }
 
 
+def _clean_notices(result: Any) -> list[Notice]:
+    notices = list(result.load_notice_items) + list(result.notice_items)
+    return notices
+
+
+def _clean_warnings(result: Any) -> list[str]:
+    warnings = render_warnings(tuple(_clean_notices(result)))
+    if result.rows_after == 0:
+        warnings.append("All data rows were removed; the exported file contains column headers only.")
+    return warnings
+
+
 def render_clean_report(result: Any, output_name: str, formula_mode: str) -> str:
     lines = [
         "# Cleaning Report",
@@ -608,7 +645,7 @@ def render_clean_report(result: Any, output_name: str, formula_mode: str) -> str
         lines.extend(f"- {key}: {removed:,} row(s) removed" for key, removed in result.step_items)
     else:
         lines.append("- No row-removal rules were applied.")
-    warnings = render_warnings(result.load_notice_items) + render_warnings(result.notice_items)
+    warnings = _clean_warnings(result)
     lines.extend(["", "## Warnings"])
     if warnings:
         lines.extend(f"- {warning}" for warning in warnings)
@@ -631,7 +668,7 @@ def clean_payload(result: Any, output_name: str, formula_mode: str) -> dict[str,
         "rows_before": result.rows_before,
         "rows_after": result.rows_after,
         "steps": [{"key": key, "removed": removed} for key, removed in result.step_items],
-        "warnings": render_warnings(result.load_notice_items) + render_warnings(result.notice_items),
+        "warnings": _clean_warnings(result),
         "sheet_name": result.sheet_name,
         "export_format": result.export_format,
         "filename": output_name,
@@ -657,6 +694,7 @@ def inspect_table(tool_parameters: dict[str, Any]) -> tuple[str, dict[str, Any]]
             header_row=header_row,
             timeout=PLUGIN_LIMITS.timeout_seconds,
             limits=PLUGIN_LIMITS,
+            allow_empty=True,
         )
     except TableError as exc:
         raise PluginError(error_message(exc), code=exc.code) from None
@@ -671,18 +709,34 @@ def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
     header_row = _parse_header_row(parameters)
     export_format = _resolve_export_format(parameters, filename)
 
+    dedupe_on = _parse_column_list(parameters, "dedupe_on_columns")
+    drop_missing = _parse_column_list(parameters, "drop_missing_in_columns")
+    rename = _parse_pairs(parameters, "rename_columns", "old=new", computed=False)
+    drop = _parse_column_list(parameters, "drop_columns")
+    order = _parse_column_list(parameters, "order_columns")
+    to_number = _parse_column_list(parameters, "to_number_columns")
+    to_date = _parse_column_list(parameters, "to_date_columns")
+    computed = _parse_pairs(parameters, "computed_columns", "new=expression", computed=True)
+    total_entries = sum(
+        len(items) for items in (dedupe_on, drop_missing, rename, drop, order, to_number, to_date, computed)
+    )
+    if total_entries > MAX_RULE_ENTRIES:
+        raise PluginError(
+            f"Too many rule entries across rule parameters: {total_entries} (limit {MAX_RULE_ENTRIES}). "
+            "Reduce the number of rule lines / computed columns."
+        )
     options = CleanOptions(
         header_row=header_row,
         drop_duplicates=_parse_bool(parameters, "drop_duplicates"),
-        dedupe_on=_parse_column_list(parameters, "dedupe_on_columns"),
-        drop_missing_in=_parse_column_list(parameters, "drop_missing_in_columns"),
+        dedupe_on=dedupe_on,
+        drop_missing_in=drop_missing,
         columns=ColumnOps(
-            rename=_parse_pairs(parameters, "rename_columns", "old=new", computed=False),
-            drop=_parse_column_list(parameters, "drop_columns"),
-            order=_parse_column_list(parameters, "order_columns"),
-            to_number=_parse_column_list(parameters, "to_number_columns"),
-            to_date=_parse_column_list(parameters, "to_date_columns"),
-            computed=_parse_pairs(parameters, "computed_columns", "new=expression", computed=True),
+            rename=rename,
+            drop=drop,
+            order=order,
+            to_number=to_number,
+            to_date=to_date,
+            computed=computed,
         ),
     )
     formula_mode = _parse_select(parameters, "formula_mode", ("quote", "zwsp", "off"), "quote")
@@ -700,6 +754,7 @@ def clean_table(tool_parameters: dict[str, Any]) -> CleanOutput:
             limits=PLUGIN_LIMITS,
             sheet=sheet,
             sample=SAMPLE_LIMIT,
+            allow_empty=True,
         )
     except TableError as exc:
         raise PluginError(error_message(exc), code=exc.code) from None

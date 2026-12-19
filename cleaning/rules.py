@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import re
-from typing import Callable, NamedTuple
+from typing import Callable
 
 import pandas as pd
 
@@ -52,12 +52,41 @@ _NON_TEXT_INFER_KINDS = frozenset(
 ProgressCallback = Callable[[int, int], None]  # (已处理行数, 总行数)
 
 
-class CleanReport(NamedTuple):
-    df: pd.DataFrame
-    steps: dict[str, int]  # 已执行的每一步删掉多少行（按执行顺序）
-    removed: pd.DataFrame  # 被删掉的行样例（含「删除原因」列，最多 sample 行）
-    notes: tuple[str, ...] = ()  # 列变换等步骤的说明（v2.0.0）
-    notice_items: tuple[Notice, ...] = ()  # 结构化警告（含行规则里缺失列等）
+class CleanReport(tuple):
+    """行清洗结果：保持旧 4 元组解包兼容，结构化说明在 ``notice_items`` 属性。"""
+
+    notice_items: tuple[Notice, ...]
+
+    def __new__(
+        cls,
+        df: pd.DataFrame,
+        steps: dict[str, int],
+        removed: pd.DataFrame,
+        notes: tuple[str, ...] = (),
+        notice_items: tuple[Notice, ...] = (),
+    ) -> "CleanReport":
+        self = super().__new__(cls, (df, steps, removed, notes))
+        self.notice_items = tuple(notice_items)  # 结构化警告（含行规则里缺失列等）
+        return self
+
+    def __getnewargs__(self) -> tuple[object, ...]:
+        return (self[0], self[1], self[2], self[3])
+
+    @property
+    def df(self) -> pd.DataFrame:
+        return self[0]
+
+    @property
+    def steps(self) -> dict[str, int]:
+        return self[1]
+
+    @property
+    def removed(self) -> pd.DataFrame:
+        return self[2]
+
+    @property
+    def notes(self) -> tuple[str, ...]:
+        return self[3]
 
     @property
     def step_items(self) -> tuple[tuple[str, int], ...]:

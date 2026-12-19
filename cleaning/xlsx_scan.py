@@ -13,16 +13,15 @@ import zipfile
 from io import BytesIO
 from typing import NamedTuple
 
-from .errors import TableError
-from .limits import Limits, check_shape_limits, current_limits, raise_shape_limit
+from .errors import Deadline, TableError
+from .limits import Limits, check_shape_limits, current_limits, current_max_cell_chars, raise_shape_limit
 
 XLSX_ONE_SHEET_HINT = (
     "本次只读取这一张工作表，其他工作表不读取（也不限额）；请拆分这张表，或用 Excel 删减行列后再上传。"
 )
 
-_COL_LETTERS_RE = re.compile(rb'<c r="([A-Z]+)\d+"')
-_ROW_TAG_RE = re.compile(rb"<row[ >/]")  # 真正的行标签；<rowBreaks>（分页符）不算行
 _MERGE_RE = re.compile(rb'<mergeCell\b[^>]*\bref="([A-Z]+)(\d+):([A-Z]+)(\d+)"')
+_COL_PREFIX_RE = re.compile(r"([A-Z]+)")
 _STREAM_CHUNK = 1 << 16
 _MERGE_TAIL = 128  # 合并单元格标签不会超过这个长度，够跨块匹配
 _REL_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
@@ -43,6 +42,50 @@ def _col_to_number(letters: str) -> int:
     for ch in letters:
         cols = cols * 26 + (ord(ch) - 64)
     return cols
+
+
+def _cell_too_large(length: int, limit: int) -> TableError:
+    return TableError(
+        f"单元格内容太长（{length:,} 个字符，超过上限 {limit:,} 个字符）；请缩短该单元格后重试，不会静默截断内容。",
+        code="cell_too_large",
+        params={"length": length, "limit": limit},
+    )
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]
+
+
+def _check_shared_strings(archive: zipfile.ZipFile, deadline: Deadline | None = None) -> None:
+    """扫 sharedStrings.xml：单条共享字符串超限直接拒绝，防单格超大拖垮解析/被导出截断。"""
+    name = "xl/sharedStrings.xml"
+    if name not in archive.namelist():
+        return
+    limit = current_max_cell_chars()
+    try:
+        with archive.open(name) as stream:
+            si_len = 0
+            events = 0
+            for event, elem in ET.iterparse(stream, events=("start", "end")):
+                tag = _local(elem.tag)
+                if event == "start":
+                    if tag == "si":
+                        si_len = 0
+                else:
+                    if tag == "t":
+                        si_len += len(elem.text or "")
+                        if si_len > limit:
+                            raise _cell_too_large(si_len, limit)
+                    elif tag == "si":
+                        elem.clear()
+                events += 1
+                if deadline is not None and events % 20000 == 0:
+                    deadline.check("预检 XLSX")
+    except ET.ParseError as exc:
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
 
 
 def check_xlsx_uncompressed_size(data: bytes, limits: Limits | None = None) -> None:
@@ -78,45 +121,67 @@ def scan_xlsx_sheet(
     hint: str = "",
     limits: Limits | None = None,
     header_rows: int = 1,
+    deadline: Deadline | None = None,
 ):
-    """流式扫工作表 XML：数真实行标签、真实最大列号。
+    """流式扫工作表 XML：数真实行、真实最大列号与单格文本长度。
 
-    列数只按真实单元格引用 `<c r="…">` 扫：<dimension> 可以是伪造的（写小能绕过列数上限，
-    写大会误拒），所以完全不看它；解析后 _require_data 还会再验一次。
+    列数按真实单元格扫：有 ``r`` 属性按引用列号，没有 ``r`` 属性按同行的顺序位置
+    累计（OOXML 缺省语义），防止无 ``r`` 单元格绕过列数预检。<dimension> 可以伪造，
+    完全不看它。
     返回（行标签数，最大列号）；行标签数含表头，判断上限时按 header_rows 减掉表头上面的行。
     """
     lim = limits or current_limits()
+    limit_chars = current_max_cell_chars()
     rows = 0
     cols = 1
-    widest = b""  # 见过的最宽列字母：先比长度再比字典序，等价于最大列号，省掉每次匹配的 decode
-    # 行标签按 5 字节模式 <row[ >/] 匹配：<rowBreaks>（分页符）也以 "<row" 开头，
-    # 按子串数会把它算成一行。留 4 字节尾巴：5 字节模式最多跨 4 字节，
-    # 且整段落在尾巴里（4 字节）不可能，所以不会重复计数。
-    tail_row = b""
-    tail_col = b""
-    chunk = stream.read(_STREAM_CHUNK)
-
-    while chunk:
-        rows += len(_ROW_TAG_RE.findall(tail_row + chunk))
-        tail_row = (tail_row + chunk)[-4:]
-
-        # 每块只换算一次「本块最宽的列」：400k 个单元格约 0.11 s，比逐次 decode 快得多。
-        # tail 会把上一块末尾的引用再扫一次，取 max 不影响结果。
-        window = tail_col + chunk
-        chunk_widest = max(
-            (m.group(1) for m in _COL_LETTERS_RE.finditer(window)),
-            key=lambda letters: (len(letters), letters),
-            default=b"",
-        )
-        if (len(chunk_widest), chunk_widest) > (len(widest), widest):
-            widest = chunk_widest
-            cols = max(cols, _col_to_number(widest.decode()))
-        tail_col = window[-32:]
-
-        # 已足够判定超限，不必读完整个工作表（表头也算进去，免得正好卡上限时误判）
-        if rows - header_rows > lim.max_rows or cols > lim.max_cols:
-            raise_shape_limit(max(rows - header_rows, 0), cols, source, hint, lim)
-        chunk = stream.read(_STREAM_CHUNK)
+    row_cells = 0
+    row_max = 0
+    cell_text = 0
+    events = 0
+    try:
+        for event, elem in ET.iterparse(stream, events=("start", "end")):
+            tag = _local(elem.tag)
+            if event == "start":
+                if tag == "row":
+                    rows += 1
+                    row_cells = 0
+                    row_max = 0
+                elif tag == "c":
+                    ref = elem.get("r")
+                    if ref:
+                        match = _COL_PREFIX_RE.match(ref)
+                        if match:
+                            row_cells = _col_to_number(match.group(1))
+                    else:
+                        row_cells += 1
+                    if row_cells > row_max:
+                        row_max = row_cells
+                    if row_max > cols:
+                        cols = row_max
+                        if cols > lim.max_cols:
+                            raise_shape_limit(max(rows - header_rows, 0), cols, source, hint, lim)
+                    cell_text = 0
+            else:
+                if tag in ("t", "v", "f"):
+                    cell_text += len(elem.text or "")
+                    if cell_text > limit_chars:
+                        raise _cell_too_large(cell_text, limit_chars)
+                elif tag in ("c", "row"):
+                    if tag == "row":
+                        elem.clear()
+                    else:
+                        elem.clear()
+            events += 1
+            if deadline is not None and events % 20000 == 0:
+                deadline.check("预检 XLSX")
+    except ET.ParseError as exc:
+        raise TableError(
+            "XLSX 无法打开：文件可能已损坏，或者其实是改了扩展名的其他文件。",
+            code="xlsx_corrupt",
+        ) from exc
+    # 行数超限在扫完后再报：错误文案里的行数与旧版逐块统计口径一致（真实总行数）
+    if rows - header_rows > lim.max_rows:
+        raise_shape_limit(max(rows - header_rows, 0), cols, source, hint, lim)
     return max(rows, 0), cols
 
 
@@ -194,6 +259,7 @@ def scan_part(
     total: int,
     limits: Limits | None = None,
     header_rows: int = 1,
+    deadline: Deadline | None = None,
 ) -> tuple[int, int]:
     """扫一张工作表并做行列/单元格限额（预检与「跳过空白表」共用同一段逻辑）。
 
@@ -202,7 +268,7 @@ def scan_part(
     lim = limits or current_limits()
     source = f"这份 XLSX 的工作表「{label}」（{part.rsplit('/', 1)[-1]}，文件共 {total} 个工作表）"
     with archive.open(part) as stream:  # 只读需要的字节，不整个读进内存
-        rows, cols = scan_xlsx_sheet(stream, source, XLSX_ONE_SHEET_HINT, lim, header_rows)
+        rows, cols = scan_xlsx_sheet(stream, source, XLSX_ONE_SHEET_HINT, lim, header_rows, deadline)
     data_rows = max(rows - header_rows, 0)
     check_shape_limits(data_rows, cols, source, XLSX_ONE_SHEET_HINT, lim)
     return rows, cols
@@ -225,11 +291,14 @@ def _pick_xlsx_sheet_structured(
     sheet: str | None = None,
     limits: Limits | None = None,
     header_rows: int = 1,
+    allow_empty: bool = False,
+    deadline: Deadline | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], int, tuple[SkippedSheet, ...]]:
     """同 ``pick_xlsx_sheet``，但被跳过的工作表带结构化错误 code/params。"""
     lim = limits or current_limits()
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
+            _check_shared_strings(archive, deadline)
             # 只认真正的工作表：优先按 workbook.xml 的关系映射取（chart sheet 不算，
             # xl/worksheets/_rels/ 下的关系文件也不算——带图表/绘图的工作簿会有这种文件，
             # 按目录前缀筛会把它当工作表，表数和序号都会错）；拿不到映射再退回目录筛选。
@@ -255,14 +324,14 @@ def _pick_xlsx_sheet_structured(
             skipped: list[SkippedSheet] = []
             for index in targets:
                 try:
-                    rows, _ = scan_part(archive, parts[index], labels[index], total, lim, header_rows)
+                    rows, _ = scan_part(archive, parts[index], labels[index], total, lim, header_rows, deadline)
                 except TableError as exc:
-                    if sheet is not None:
-                        raise  # 用户点名要的表，超限必须照实报错
+                    if sheet is not None or exc.code == "cell_too_large":
+                        raise  # 用户点名要的表/单格超限必须照实报错，不能跳过
                     skipped.append(SkippedSheet(labels[index], limit_reason(exc), exc.code, dict(exc.params)))
                     continue
-                # 指定的表即使为空也选它，让 _require_data 报空表
-                if rows > header_rows or sheet is not None:
+                # 指定的表即使为空也选它，让 _require_data 报空表；allow_empty 时只有表头的表也接受
+                if rows > header_rows or sheet is not None or (allow_empty and rows >= header_rows):
                     return labels, tuple(parts), index, tuple(skipped)
             if skipped:
                 detail = "；".join(f"「{item.name}」{item.reason}" for item in skipped)
@@ -295,6 +364,8 @@ def pick_xlsx_sheet(
     sheet: str | None = None,
     limits: Limits | None = None,
     header_rows: int = 1,
+    allow_empty: bool = False,
+    deadline: Deadline | None = None,
 ) -> tuple[tuple[str, ...], tuple[str, ...], int, tuple[tuple[str, str], ...]]:
     """流式扫工作表，挑出起始解析位置，并只对它做行列/单元格上限检查。
 
@@ -304,7 +375,9 @@ def pick_xlsx_sheet(
       超限的表**跳过而不是让整份文件打不开**——用户没法选表时，这是唯一的出路；
     - 跳过哪些表会写进 notes，用户看得到；全都超限才报错，并列出每张表的原因。
     - header_rows 是用户选的「表头在第几行」：表头以上都不算数据，所以一张表
-      至少要 header_rows + 1 个行标签才算有数据。
+      至少要 header_rows + 1 个行标签才算有数据；allow_empty 时只有表头也算可读。
     """
-    labels, parts, index, skipped = _pick_xlsx_sheet_structured(data, sheet, limits, header_rows)
+    labels, parts, index, skipped = _pick_xlsx_sheet_structured(
+        data, sheet, limits, header_rows, allow_empty=allow_empty, deadline=deadline
+    )
     return labels, parts, index, tuple((item.name, item.reason) for item in skipped)

@@ -41,6 +41,8 @@ def _runtime_files(source: Path) -> dict[str, Path]:
 
 def _safe_destination(source: Path, dest: Path) -> Path:
     resolved_source = source.resolve()
+    if dest.is_symlink():
+        raise SystemExit(f"Refusing to use a symlink destination: {dest}")
     resolved_dest = dest.resolve()
     if resolved_dest == resolved_source or resolved_dest in resolved_source.parents:
         raise SystemExit(f"Refusing to sync into a source/ancestor path: {resolved_dest}")
@@ -49,10 +51,26 @@ def _safe_destination(source: Path, dest: Path) -> Path:
     return resolved_dest
 
 
+def _validate_existing_destination(dest: Path) -> None:
+    """只允许清理专用生成目录：无符号链接、无非运行时文件、目录名必须是 cleaning。"""
+    if not dest.is_dir():
+        raise SystemExit(f"Refusing to overwrite non-directory path: {dest}")
+    if dest.name != "cleaning":
+        raise SystemExit(f"Refusing to delete existing directory not named 'cleaning': {dest}")
+    for path in dest.rglob("*"):
+        if path.is_symlink():
+            raise SystemExit(f"Refusing to delete a directory containing symlinks: {path}")
+        if path.is_dir():
+            continue
+        if path.suffix not in {".py", ".json"}:
+            raise SystemExit(f"Refusing to delete unexpected file in plugin core directory: {path}")
+
+
 def sync(source: Path, dest: Path) -> list[str]:
     resolved_dest = _safe_destination(source, dest)
     expected = _runtime_files(source)
     if resolved_dest.exists():
+        _validate_existing_destination(resolved_dest)
         shutil.rmtree(resolved_dest)
     for relative, path in expected.items():
         target = resolved_dest / relative

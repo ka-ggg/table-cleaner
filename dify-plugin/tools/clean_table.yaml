@@ -24,7 +24,7 @@ description:
     (files/blob), an English report (text), and stable JSON: rows_before, rows_after, steps
     (list of key/removed), warnings, sheet_name, export_format, filename, removed_sample.
     Limits: file size <= 10 MB, rows <= 100000, columns <= 1000, cells <= 1000000,
-    XLSX uncompressed size <= 100 MB, timeout 30 seconds.
+    single cell <= 32767 characters, XLSX uncompressed size <= 100 MB, header_row 1..10000, total rule lines <= 500, timeout 30 seconds total.
 parameters:
   - name: file
     type: file

@@ -22,7 +22,7 @@
 | 名字 | 用途 |
 | --- | --- |
 | `__version__` | 包版本字符串，当前 `2.5.0` |
-| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖 |
+| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_CELL_CHARS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖（单格默认上限 `TABLE_CLEANER_MAX_CELL_CHARS=32767`，超过明确报错不截断） |
 | `API_MAX_JOBS` / `API_MAX_BODY_BYTES` / `API_READ_TIMEOUT_SECONDS` | 本地 HTTP API 雏形的内存任务数、请求体上限、正文读取超时 |
 | `EXCEL_MAX_ROWS` / `EXCEL_MAX_COLS` | Excel 格式硬上限，导出时使用 |
 | `CHUNK_ROWS` / `CHUNK_THRESHOLD_ROWS` / `DEFAULT_TIMEOUT_SECONDS` | 分块与硬超时默认值 |
@@ -37,8 +37,8 @@
 | 名字 | 用途 |
 | --- | --- |
 | `ALLOWED_EXTS` / `CSV_DELIMITERS` / `XLSX_ONE_SHEET_HINT` | 支持的扩展名、CSV 分隔符表、XLSX 单表提示 |
-| `LoadedTable(df, notes, sheet_name, sheet_names)` | 读取结果：数据、非阻断说明、实际工作表名、工作簿全部表名 |
-| `load_table(filename, data, sheet=None, header_row=1, timeout=None, limits=None)` | 按扩展名读取 CSV/XLSX；类型/大小/空文件/损坏/超限均抛中文 `TableError` |
+| `LoadedTable(df, notes, sheet_name, sheet_names)` | 读取结果：数据、非阻断说明、实际工作表名、工作簿全部表名；保持旧 4 元组解包兼容，`notice_items` 为附加属性 |
+| `load_table(filename, data, sheet=None, header_row=1, timeout=None, limits=None, allow_empty=False, deadline=None)` | 按扩展名读取 CSV/XLSX；类型/大小/空文件/损坏/超限/单格超长均抛中文 `TableError`；默认仍拒绝只有表头的空数据行文件，`allow_empty=True` 时允许（插件 clean→inspect 链路使用）；`deadline` 可复用上层总超时 |
 | `check_xlsx_uncompressed_size(data, limits=None)` | 解压体积预检，防压缩炸弹 |
 | `xlsx_sheet_names(archive)` / `pick_xlsx_sheet(...)` / `scan_part(...)` / `scan_xlsx_sheet(...)` / `limit_reason(exc)` | XLSX 流式预检与选表 |
 | `count_data_merges(archive, part, header_rows=1)` | 统计数据区合并单元格数量 |
@@ -48,7 +48,7 @@
 | 名字 | 用途 |
 | --- | --- |
 | `MISSING_RULE` / `DUPLICATE_RULE` / `SPACE_ISSUE` / `FORMULA_ISSUE` | 判定口径唯一文案 |
-| `CleanReport(df, steps, removed, notes)` | 清洗结果：数据、每步删行数、被删样例、说明 |
+| `CleanReport(df, steps, removed, notes)` | 清洗结果：数据、每步删行数、被删样例、说明；保持旧 4 元组解包兼容，`notice_items` 为附加属性，`step_items` 为属性 |
 | `find_missing(df)` / `missing_mask(df)` / `find_suspicious(df)` / `summarize(df)` | 检查空值、可疑格式、前后统计 |
 | `clean_data(df, ...)` | 只按行规则清洗，返回 DataFrame |
 | `clean_report(df, ...)` / `clean_table(df, options, ..., engine="pandas")` | 行清洗 + 列变换；`clean_table` 是入口层推荐用法。`engine` 是 v2.4.0 内部预览：默认 `pandas`，可选 `polars`；CLI/API/UI 不传 |
@@ -106,9 +106,14 @@
 | --- | --- |
 | `CleanResult` | 编程式清洗结果：来源文件名、建议输出名、文件字节、前后行数、步骤、说明、报告文本；新增 `step_items`（稳定 step key + 删行数）、`notice_items`/`load_notice_items`（结构化说明）、`removed_sample`（被删样例，最多 sample 行） |
 | `InspectResult` | 只检查结果：行列、列名、空值、重复行、可疑格式、读取说明、报告文本；新增 `load_notice_items` |
-| `clean_bytes(filename, data, options, ..., engine="pandas", sheet=None, sample=0)` | 对内存中的文件字节执行一次完整清洗并导出。`engine` 同上，默认 `pandas`；未安装 Polars 时显式请求 `polars` 抛中文 `TableError`，不静默回落；`sheet` 只对 XLSX 生效（默认自动选第一张非空表），`sample>0` 时在 `removed_sample` 返回被删样例，默认值保持旧行为 |
-| `inspect_bytes(filename, data, ..., sheet=None)` | 只检查不清洗，返回结构化结果与中文报告；`sheet` 只对 XLSX 生效 |
-| `Notice` / `STEP_KEYS` / `ISSUE_KEYS` | 结构化说明载体、行步骤中文标签到稳定 key 的映射、可疑格式中文标签到稳定 key 的映射 |
+| `clean_bytes(filename, data, options, ..., sheet=None, sample=0, allow_empty=False, engine="pandas")` | 对内存中的文件字节执行一次完整清洗并导出；单个 `Deadline` 覆盖读取/清洗/导出全流程。`engine` 同上，默认 `pandas`；`sheet` 只对 XLSX 生效，`sample>0` 时 `removed_sample` 只保留最终仍存在的列（已删列不带出原值，改名用新列名），`allow_empty=True` 允许只有表头的输入，默认值保持旧行为 |
+| `inspect_bytes(filename, data, ..., sheet=None, allow_empty=False)` | 只检查不清洗，返回结构化结果与中文报告；`sheet` 只对 XLSX 生效；`allow_empty=True` 允许只有表头的文件 |
+| `Notice` / `STEP_KEYS` / `ISSUE_KEYS` | 结构化说明载体、行步骤中文标签到稳定 key 的映射、可疑格式中文标签到稳定 key 的映射；`conversion_failed` 的 `params` 不含原始单元格值（中文原文保持兼容），适配层警告脱敏 |
+
+### 8.2 错误 code 与安全边界（v2.5.0+）
+
+- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`timeout`（总超时，含预检/读取/清洗/导出）等。
+- XLSX 预检覆盖无 `r` 属性的单元格（按同行顺序推算列号），并扫描 `sharedStrings.xml` / 工作表内联文本的单格长度；恶意工作簿在进入 openpyxl/pandas 前被拒绝。
 | `render_report(result)` | 把 `CleanResult` / `InspectResult` 渲染成终端/Markdown 可读文本 |
 | `options_from_rules(rules)` | 模板规则字典 → `CleanOptions` |
 

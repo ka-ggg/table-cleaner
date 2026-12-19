@@ -190,7 +190,7 @@ def test_clean_bytes_supports_sheet_and_sample_and_returns_structured_fields() -
     removed = result.removed_sample[0]
     assert removed["reason"] == "drop_duplicates"
     assert removed["row_number"] == 2
-    assert removed["values"] == {"x": "1", "y": "2"}
+    assert removed["values"] == {"X": "1", "y": "2"}
     assert isinstance(result.notes, tuple)
     assert "# 清洗报告" in result.report_text
 

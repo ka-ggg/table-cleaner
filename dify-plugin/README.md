@@ -42,12 +42,16 @@ are ASCII-safe: `cleaned_<stem>_<UTC timestamp>.<ext>`. The JSON contains `rows_
 
 ## Limits and supported scope
 
-File size <= 10 MB; rows <= 100,000; columns <= 1,000; cells <= 1,000,000; XLSX uncompressed
-size <= 100 MB; processing timeout 30 seconds. Files are processed in memory and the plugin
-process memory is declared as 256 MB. Only single-sheet reading is supported per call. Input
-must be `.csv` or `.xlsx`. GBK/GB18030 CSV input is supported; output is UTF-8 BOM CSV or XLSX.
-Full-width digits, percentage/currency conversion, and multi-row merged headers are not
-supported in this version.
+File size <= 10 MB (declared upload size is rejected before download when available); rows
+<= 100,000; columns <= 1,000; cells <= 1,000,000; single cell <= 32,767 characters; XLSX
+uncompressed size <= 100 MB; `header_row` 1..10,000; total rule lines across rule parameters
+<= 500; processing timeout 30 seconds total (preflight, read, clean and export share one
+deadline). Files are processed in memory and the plugin process memory is declared as 256 MB.
+Only single-sheet reading is supported per call. Input must be `.csv` or `.xlsx`. GBK/GB18030 CSV
+input is supported; output is UTF-8 BOM CSV or XLSX. Full-width digits, percentage/currency
+conversion, and multi-row merged headers are not supported in this version. Dropping every
+column is an error; if cleaning removes all data rows the tool returns a header-only file with
+an explicit warning, and `inspect_table` can read such files.
 
 ## Installation
 

@@ -19,7 +19,7 @@ from typing import Sequence
 import pandas as pd
 
 from .errors import TableError
-from .limits import EXCEL_MAX_COLS, EXCEL_MAX_ROWS
+from .limits import EXCEL_MAX_COLS, EXCEL_MAX_ROWS, current_max_cell_chars
 from .rules import _is_text_column, _looks_like_formula
 from .transform import numeric_series
 
@@ -124,6 +124,26 @@ def numbers_where_possible(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _check_xlsx_cell_lengths(df: pd.DataFrame) -> None:
+    limit = current_max_cell_chars()
+    for column in df.columns:
+        series = df[column]
+        if not _is_text_column(series):
+            continue
+        values = series.dropna()
+        if values.empty:
+            continue
+        lengths = values.map(lambda value: len(value) if isinstance(value, str) else len(str(value)))
+        max_len = int(lengths.max())
+        if max_len > limit:
+            raise TableError(
+                f"单元格内容太长（{max_len:,} 个字符，超过上限 {limit:,} 个字符）；"
+                "请缩短该单元格后重试，不会静默截断内容。",
+                code="cell_too_large",
+                params={"column": str(column), "length": max_len, "limit": limit},
+            )
+
+
 def to_xlsx_bytes(df: pd.DataFrame, number_mode: str = "text") -> bytes:
     """导出 XLSX；超出 Excel 上限时给出明确提示，而不是抛原始异常。
 
@@ -138,6 +158,7 @@ def to_xlsx_bytes(df: pd.DataFrame, number_mode: str = "text") -> bytes:
             code="invalid_number_mode",
             params={"mode": str(number_mode)},
         )
+    _check_xlsx_cell_lengths(df)
     if len(df) > EXCEL_MAX_ROWS - 1 or df.shape[1] > EXCEL_MAX_COLS:
         raise TableError(
             f"数据超出了 Excel 的上限（{EXCEL_MAX_ROWS} 行 / {EXCEL_MAX_COLS} 列，含表头），请改用 CSV 下载。",

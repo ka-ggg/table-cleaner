@@ -6,14 +6,14 @@ import csv
 import re
 import zipfile
 from io import BytesIO, StringIO
-from typing import NamedTuple
 
 import pandas as pd
 
 from .errors import Deadline, TableError
-from .limits import Limits, check_shape_limits, current_limits
+from .limits import Limits, check_shape_limits, current_limits, current_max_cell_chars
 from .notices import Notice
 from .xlsx_scan import (
+    _cell_too_large,
     _pick_xlsx_sheet_structured,
     check_xlsx_uncompressed_size,
     count_data_merges,
@@ -27,12 +27,41 @@ CSV_DELIMITERS = {",": "逗号", ";": "分号", "\t": "制表符", "|": "竖线"
 _UNNAMED_RE = re.compile(r"Unnamed: \d+")
 
 
-class LoadedTable(NamedTuple):
-    df: pd.DataFrame
-    notes: list[str]  # 需要告诉用户、但不阻断流程的说明
-    sheet_name: str | None = None  # 实际读取的工作表名；CSV 没有工作表，是 None
-    sheet_names: tuple[str, ...] = ()  # 工作簿里的全部工作表名（工作簿顺序）；CSV 是空元组
-    notice_items: tuple[Notice, ...] = ()  # 与 notes 顺序对应的结构化说明
+class LoadedTable(tuple):
+    """读取结果：保持旧 4 元组解包兼容，``notice_items`` 作为附加属性。"""
+
+    notice_items: tuple[Notice, ...]
+
+    def __new__(
+        cls,
+        df: pd.DataFrame,
+        notes: list[str],
+        sheet_name: str | None = None,
+        sheet_names: tuple[str, ...] = (),
+        notice_items: tuple[Notice, ...] = (),
+    ) -> "LoadedTable":
+        self = super().__new__(cls, (df, notes, sheet_name, sheet_names))
+        self.notice_items = tuple(notice_items)  # 与 notes 顺序对应的结构化说明
+        return self
+
+    def __getnewargs__(self) -> tuple[object, ...]:
+        return (self[0], self[1], self[2], self[3])
+
+    @property
+    def df(self) -> pd.DataFrame:
+        return self[0]
+
+    @property
+    def notes(self) -> list[str]:
+        return self[1]
+
+    @property
+    def sheet_name(self) -> str | None:
+        return self[2]
+
+    @property
+    def sheet_names(self) -> tuple[str, ...]:
+        return self[3]
 
 
 # ---------------------------------------------------------------- 入口
@@ -45,6 +74,8 @@ def load_table(
     header_row: int = 1,
     timeout: float | None = None,
     limits: Limits | None = None,
+    allow_empty: bool = False,
+    deadline: Deadline | None = None,
 ) -> LoadedTable:
     """按扩展名读取 CSV/XLSX。
 
@@ -77,10 +108,10 @@ def load_table(
             params={"header_row": header_row},
         )
 
-    deadline = Deadline(timeout)
+    deadline = deadline if deadline is not None else Deadline(timeout)
     if name.endswith(".csv"):
-        return _read_csv(data, header_row, deadline, lim)
-    return _read_xlsx(data, sheet, header_row, deadline, lim)
+        return _read_csv(data, header_row, deadline, lim, allow_empty=allow_empty)
+    return _read_xlsx(data, sheet, header_row, deadline, lim, allow_empty=allow_empty)
 
 
 # ---------------------------------------------------------------- CSV
@@ -146,7 +177,9 @@ def _csv_header_too_large(header_row: int) -> TableError:
     )
 
 
-def _read_csv(data: bytes, header_row: int, deadline: Deadline, limits: Limits) -> LoadedTable:
+def _read_csv(
+    data: bytes, header_row: int, deadline: Deadline, limits: Limits, allow_empty: bool = False
+) -> LoadedTable:
     if b"\x00" in data:
         raise TableError(
             "文件里有二进制内容或使用了不支持的编码，无法按文本读取；请用 Excel 另存为「CSV UTF-8」后重试。",
@@ -211,8 +244,9 @@ def _read_csv(data: bytes, header_row: int, deadline: Deadline, limits: Limits) 
                     "如果看到乱码，请用 Excel 另存为「CSV UTF-8」再上传。",
                 )
             )
-        df = _require_data(df, "文件", limits)  # 解析后再确认一次实际行列/单元格
+        df = _require_data(df, "文件", limits, allow_empty=allow_empty)  # 解析后再确认一次实际行列/单元格
         df = _blank_to_na(df)
+        _check_cell_lengths(df)
         if df.shape[1] == 1:
             notices.append(
                 Notice(
@@ -240,12 +274,15 @@ def _read_xlsx(
     header_row: int,
     deadline: Deadline,
     limits: Limits,
+    allow_empty: bool = False,
 ) -> LoadedTable:
     notices: list[Notice] = []
     try:
         check_xlsx_uncompressed_size(data, limits)
         deadline.check("预检 XLSX")
-        labels, parts, index, skipped = _pick_xlsx_sheet_structured(data, sheet, limits, header_rows=header_row)
+        labels, parts, index, skipped = _pick_xlsx_sheet_structured(
+            data, sheet, limits, header_rows=header_row, allow_empty=allow_empty, deadline=deadline
+        )
         if not labels:
             raise TableError(
                 "XLSX 无法打开：文件里没有可读取的工作表，请用 Excel 另存为 .xlsx 后重试。",
@@ -275,7 +312,7 @@ def _read_xlsx(
                 except pd.errors.EmptyDataError:
                     raise _xlsx_header_too_large(chosen, header_row) from None
                 df = _restore_value_types(df)
-                if sheet is not None or (df.shape[0] > 0 and df.shape[1] > 0):
+                if sheet is not None or (df.shape[1] > 0 and (df.shape[0] > 0 or allow_empty)):
                     break  # 显式指定的表就是它，空表也交给 _require_data 报错
                 # 只设格式的空白封面页也有行标签，预检会选中它；解析后才发现是空的就往后跳，
                 # 下一张要先扫+限额，保证「只对真正要解析的表花资源」。
@@ -286,10 +323,11 @@ def _read_xlsx(
                         code="xlsx_all_sheets_empty",
                         params={"header_row": header_row},
                     )
-                scan_part(archive, parts[index], labels[index], len(labels), limits, header_row)
+                scan_part(archive, parts[index], labels[index], len(labels), limits, header_row, deadline)
             merged = count_data_merges(archive, parts[index], header_row)
-        df = _require_data(df, f"工作表「{chosen}」", limits)  # 上限检查
+        df = _require_data(df, f"工作表「{chosen}」", limits, allow_empty=allow_empty)  # 上限检查
         df = _blank_to_na(df)
+        _check_cell_lengths(df)
         df, header_notes = _normalize_headers_detailed(df)
         if header_row > 1:
             header_notes.insert(
@@ -469,11 +507,31 @@ def _blank_to_na(df: pd.DataFrame) -> pd.DataFrame:
     return df.mask(df.eq(""), pd.NA)
 
 
-def _require_data(df: pd.DataFrame, source: str, limits: Limits | None = None) -> pd.DataFrame:
+def _check_cell_lengths(df: pd.DataFrame) -> None:
+    """解析后再兜底检查单格文本长度（预检已挡 XLSX；CSV 与公式结果靠这里）。"""
+    limit = current_max_cell_chars()
+    for column in df.columns:
+        series = df[column]
+        if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
+            continue
+        values = series.dropna()
+        if values.empty:
+            continue
+        lengths = values.map(lambda value: len(value) if isinstance(value, str) else len(str(value)))
+        max_len = int(lengths.max())
+        if max_len > limit:
+            error = _cell_too_large(max_len, limit)
+            error.params["column"] = str(column)
+            raise error
+
+
+def _require_data(
+    df: pd.DataFrame, source: str, limits: Limits | None = None, allow_empty: bool = False
+) -> pd.DataFrame:
     rows, cols = df.shape
     if cols == 0:
         raise TableError(f"{source}里没有可用的列。", code="no_columns")
-    if rows == 0:
+    if rows == 0 and not allow_empty:
         raise TableError(f"{source}里没有数据行（只有表头，或内容为空）。", code="no_data_rows")
     check_shape_limits(rows, cols, source, limits=limits)
     return df
