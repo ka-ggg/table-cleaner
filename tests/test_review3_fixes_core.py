@@ -218,6 +218,20 @@ def test_formula_charset_handles_vertical_tab_ideographic_space_and_nul() -> Non
     assert shielded["a"].tolist() == ["'\v=1+1", "'\u3000@cmd"]
 
 
+def test_looks_like_formula_long_leading_prefix_is_linear() -> None:
+    """回归：32767 字符前缀下旧实现逐字符切片是 O(n²)（200 次约 3.4s），改索引扫描后应远低于 1s。"""
+    long_formula = " " * 32_765 + "=1"
+    started = time.perf_counter()
+    for _ in range(200):
+        assert cleaning._looks_like_formula(long_formula)
+    assert time.perf_counter() - started < 1.0
+    # 空白/不可见/控制字符交替前缀仍与旧逐字符口径一致
+    assert cleaning._looks_like_formula("\u200b \t\u3000=1+1")
+    assert cleaning._looks_like_formula(" \x00+cmd")
+    assert not cleaning._looks_like_formula("\u200b \t-5")
+    assert not cleaning._looks_like_formula("\u200b \x00")
+
+
 def test_computed_alias_does_not_collide_with_real_column_names() -> None:
     frame = pd.DataFrame({"_列0": [10], "金额": [2]})
     result = safe_eval("[金额] + _列0", frame)

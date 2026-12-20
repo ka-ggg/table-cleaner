@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 import zipfile
 from datetime import datetime
-from io import BytesIO
+from io import BytesIO, TextIOWrapper
 from typing import Sequence
 
 import pandas as pd
@@ -85,6 +85,10 @@ def shield_csv_formulas(df: pd.DataFrame, mode: bool | str = "quote") -> pd.Data
         series = out.iloc[:, position]
         if not _is_text_column(series):
             continue
+        # 先探测这一列有没有疑似公式；没有就不做整列 map，避免为长文本列再复制一份列缓冲
+        # （大文件导出时这一份副本可达数十 MB）。有公式时仍走原 map，结果逐值等价。
+        if not any(_looks_like_formula(value) for value in series):
+            continue
         shielded = series.map(lambda value: _shield_cell(value, normalized), na_action="ignore")
         out.isetitem(position, shielded)
     return out
@@ -110,7 +114,8 @@ def _check_export_budget(df: pd.DataFrame) -> None:
         series = df.iloc[:, position]
         values = series.dropna()
         if len(values):
-            total += int(values.astype(str).map(lambda value: len(value.encode("utf-8"))).sum())
+            # 逐值求 UTF-8 字节数，避免 map 生成中间整数 Series 的额外峰值。
+            total += sum(len(value.encode("utf-8")) for value in values.astype(str))
         if total > limit:
             raise TableError(
                 f"导出内容总量约 {total:,} 字节，超过上限 {limit:,} 字节；请拆分后再导出。",
@@ -128,7 +133,16 @@ def to_csv_bytes(df: pd.DataFrame, neutralize_formulas: bool | str = True) -> by
     _check_header_lengths(df)
     _check_export_budget(df)
     out = shield_csv_formulas(df, neutralize_formulas)
-    return out.to_csv(index=False).encode("utf-8-sig")
+    # 流式按 UTF-8-sig 写入 BytesIO：不再先物化整份 Python 字符串再 encode 成 bytes，
+    # 大表导出峰值少一份完整文本 + 一份编码结果（两者在旧实现里同时存活）。
+    buffer = BytesIO()
+    text_buffer = TextIOWrapper(buffer, encoding="utf-8-sig", newline="")
+    try:
+        out.to_csv(text_buffer, index=False)
+        text_buffer.flush()
+        return buffer.getvalue()
+    finally:
+        text_buffer.detach()  # 只解绑，不关闭 BytesIO，避免 getvalue 失败
 
 
 def _has_formula_text(df: pd.DataFrame) -> bool:

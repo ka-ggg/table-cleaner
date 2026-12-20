@@ -359,15 +359,26 @@ def _looks_like_formula(value: object) -> bool:
     """
     if not isinstance(value, str) or not value:
         return False
-    probe = value
-    while probe and (probe[0] in _INVISIBLE or probe[0].isspace() or ord(probe[0]) < 32 or ord(probe[0]) == 127):
-        probe = probe[1:]
-    if not probe:
+    # 跳过前置空白/不可见/控制字符：旧实现逐字符 probe[1:] 会反复复制后缀，长前缀单元格
+    # （上限 32767 字符）上是 O(n²)。先让 str.lstrip() 在 C 层一次剥掉所有 isspace()
+    # 空白（与逐字符 isspace() 口径完全一致），再用索引扫描处理剩下的不可见/控制字符；
+    # 两段都是 O(n)，任何前置字符组合都不会退回平方复杂度。
+    probe = value.lstrip()
+    index = 0
+    length = len(probe)
+    while index < length:
+        char = probe[index]
+        if char in _INVISIBLE or char.isspace() or ord(char) < 32 or ord(char) == 127:
+            index += 1
+        else:
+            break
+    if index >= length:
         return False
-    if probe[0] in "=@＝＠":
+    first = probe[index]
+    if first in "=@＝＠":
         return True
-    if probe[0] in "+-":
-        return not _PLAIN_NUMBER_RE.fullmatch(probe.strip())
+    if first in "+-":
+        return not _PLAIN_NUMBER_RE.fullmatch(probe[index:].strip())
     return False
 
 

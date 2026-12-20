@@ -881,8 +881,12 @@ def _xml_attr(value: object) -> str:
     return str(value).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
 
 
-def _sanitize_sheet_xml(raw: bytes, provider: _SharedStringsProvider, name: str) -> bytes:
-    """只保留 sheetData 单元格值与 mergeCells；共享串展开为 inlineStr，公式/富文本/绘图剥离。"""
+def _sanitize_sheet_element(raw: bytes, provider: _SharedStringsProvider, name: str) -> ET.Element:
+    """只保留 sheetData 单元格值与 mergeCells；共享串展开为 inlineStr，公式/富文本/绘图剥离。
+
+    处理过的原始 row/cell 立即 clear 并从树里摘除，避免「原树 + 新树 + 序列化字节」三份
+    同时常驻；新树随后由 ``_build_sanitized_zip`` 流式写进 zip，不再先物化整份 XML bytes。
+    """
     try:
         root = ET.fromstring(raw)
     except ET.ParseError as exc:
@@ -891,18 +895,23 @@ def _sanitize_sheet_xml(raw: bytes, provider: _SharedStringsProvider, name: str)
             code="xlsx_corrupt",
         ) from exc
     new_root = ET.Element(root.tag)
-    for child in root:
+    for child in list(root):
+        root.remove(child)
         lname = _local(child.tag)
         if lname == "sheetData":
             new_data = ET.SubElement(new_root, child.tag)
-            for row in child:
+            for row in list(child):
+                child.remove(row)
                 if _local(row.tag) != "row":
+                    row.clear()
                     continue
                 new_row = ET.SubElement(new_data, row.tag)
                 if row.get("r"):
                     new_row.set("r", row.get("r") or "")
-                for cell in row:
+                for cell in list(row):
+                    row.remove(cell)
                     if _local(cell.tag) != "c":
+                        cell.clear()
                         continue
                     new_cell = ET.SubElement(new_row, cell.tag)
                     ref = cell.get("r")
@@ -946,26 +955,36 @@ def _sanitize_sheet_xml(raw: bytes, provider: _SharedStringsProvider, name: str)
                         if v_elem is not None:
                             new_v = ET.SubElement(new_cell, _qname(cell.tag, "v"))
                             new_v.text = v_text
+                    cell.clear()
+                row.clear()
+            child.clear()
         elif lname == "mergeCells":
             new_merges = ET.SubElement(new_root, child.tag)
             count = 0
-            for merge in child:
-                if _local(merge.tag) != "mergeCell":
-                    continue
-                ref = merge.get("ref")
-                if ref:
-                    item = ET.SubElement(new_merges, merge.tag)
-                    item.set("ref", ref)
-                    count += 1
+            for merge in list(child):
+                child.remove(merge)
+                if _local(merge.tag) == "mergeCell":
+                    ref = merge.get("ref")
+                    if ref:
+                        item = ET.SubElement(new_merges, merge.tag)
+                        item.set("ref", ref)
+                        count += 1
+                merge.clear()
             new_merges.set("count", str(count))
+            child.clear()
+        child.clear()
     del name
     if new_root.tag.startswith("{") and "}" in new_root.tag:
         ET.register_namespace("", new_root.tag[1 : new_root.tag.index("}")])
-    return ET.tostring(new_root, encoding="utf-8", xml_declaration=True)
+    return new_root
+
+
+def _sanitize_sheet_xml(raw: bytes, provider: _SharedStringsProvider, name: str) -> bytes:
+    return ET.tostring(_sanitize_sheet_element(raw, provider, name), encoding="utf-8", xml_declaration=True)
 
 
 def _build_sanitized_zip(
-    sheet_bytes: bytes,
+    sheet: bytes | ET.Element,
     sheet_name: str,
     date_1904: bool,
     styles_bytes: bytes | None,
@@ -1017,7 +1036,11 @@ def _build_sanitized_zip(
         archive.writestr("_rels/.rels", rels)
         archive.writestr("xl/workbook.xml", workbook)
         archive.writestr("xl/_rels/workbook.xml.rels", wb_rels)
-        archive.writestr("xl/worksheets/sheet1.xml", sheet_bytes)
+        if isinstance(sheet, ET.Element):
+            with archive.open("xl/worksheets/sheet1.xml", "w") as entry:
+                ET.ElementTree(sheet).write(entry, encoding="utf-8", xml_declaration=True)
+        else:
+            archive.writestr("xl/worksheets/sheet1.xml", sheet)
         if styles_bytes is not None:
             archive.writestr("xl/styles.xml", styles_bytes)
     return out.getvalue()
@@ -1274,11 +1297,14 @@ def prepare_xlsx_read(
                     )
                 _, _, max_text, _ = _scaled_xml_budgets(lim)
                 raw_sheet = _read_bounded(archive, parts[selected_index], lim, max_text)
-                sanitized_sheet = _sanitize_sheet_xml(raw_sheet, provider, parts[selected_index])
+                sheet_element = _sanitize_sheet_element(raw_sheet, provider, parts[selected_index])
+                raw_sheet = b""
+                provider.close()
+                provider.entries.clear()  # 新树已持有字符串引用，释放缓存里的 tuple/列表开销
                 styles_bytes = None
                 if styles_part is not None:
                     styles_bytes = _read_bounded(archive, styles_part, lim, max_text)
-                sanitized = _build_sanitized_zip(sanitized_sheet, labels[selected_index], date_1904, styles_bytes)
+                sanitized = _build_sanitized_zip(sheet_element, labels[selected_index], date_1904, styles_bytes)
                 return SanitizedWorkbook(
                     labels,
                     tuple(parts),
@@ -1313,12 +1339,15 @@ def sanitize_xlsx_part(
             _scan_part_stats(archive, part, label, 1, lim, 1, deadline, provider)
             _, _, max_text, _ = _scaled_xml_budgets(lim)
             raw_sheet = _read_bounded(archive, part, lim, max_text)
-            sheet_bytes = _sanitize_sheet_xml(raw_sheet, provider, part)
+            sheet_element = _sanitize_sheet_element(raw_sheet, provider, part)
+            raw_sheet = b""
+            provider.close()
+            provider.entries.clear()
             styles_bytes = (
                 _read_bounded(archive, "xl/styles.xml", lim, max_text)
                 if "xl/styles.xml" in archive.namelist()
                 else None
             )
-            return _build_sanitized_zip(sheet_bytes, label, False, styles_bytes)
+            return _build_sanitized_zip(sheet_element, label, False, styles_bytes)
         finally:
             provider.close()

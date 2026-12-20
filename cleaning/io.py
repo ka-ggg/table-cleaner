@@ -255,6 +255,16 @@ def _estimate_csv_shape(
     return max(total - header_row, 0), cols
 
 
+def _utf8_size(text: str, chunk: int = 1 << 20) -> int:
+    """分段统计 UTF-8 字节数：避免为 10MB 级 GBK 放大文本再生成一份完整 UTF-8 bytes 峰值。"""
+    if len(text) <= chunk:
+        return len(text.encode("utf-8"))
+    total = 0
+    for start in range(0, len(text), chunk):
+        total += len(text[start : start + chunk].encode("utf-8"))
+    return total
+
+
 def _csv_header_too_large(header_row: int) -> TableError:
     return TableError(
         f"CSV 里找不到第 {header_row} 行可作表头（文件可能比这更短）；请把「表头在第几行」改小，或确认选对了文件。",
@@ -285,7 +295,7 @@ def _read_csv(
             ) from None
         encoding = "gb18030"
     # GBK/GB18030 解码成 UTF-8 会放大（最多约 1.5 倍）；解码文本与副本链统一按上传上限计预算。
-    decoded_bytes = len(text.encode("utf-8"))
+    decoded_bytes = _utf8_size(text)
     if decoded_bytes > limits.max_upload_bytes:
         raise TableError(
             f"CSV 解码后的文本有 {decoded_bytes:,} 字节（UTF-8），超过预算上限 {limits.max_upload_bytes:,} 字节"
@@ -307,13 +317,18 @@ def _read_csv(
                 "如果看到乱码，请用 Excel 另存为「CSV UTF-8」再上传。",
             )
         )
+    # 预检完成后释放解码文本：交给 pandas 直接从原始字节按同一编码解码，
+    # 不再同时保留 text + StringIO 副本 + 解析中间结果，也避免 pandas 3 字符串 dtype 的额外副本。
+    text = ""
+    estimate = None
     try:
         df = pd.read_csv(
-            StringIO(text),
+            BytesIO(data),
             sep=delimiter,
-            dtype=str,  # 按原文读取：保留 00123 这类编号，0 不会被当成空
+            dtype=object,  # 按原文读取：保留 00123 这类编号，0 不会被当成空
             keep_default_na=False,  # "NA"、"null" 这类文字不当缺失值
             header=header_row - 1,
+            encoding=encoding,
         )
     except pd.errors.EmptyDataError:
         if header_row > 1:
@@ -327,10 +342,6 @@ def _read_csv(
             code="csv_parse_error",
             params={"delimiter": delimiter},
         ) from exc
-    finally:
-        # 让重新分配 df 后的解码文本尽快释放，降低 GBK 放大场景的峰值副本
-        text = ""
-        estimate = None
     if header_row > 1:
         notices.append(
             Notice(
