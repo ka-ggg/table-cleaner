@@ -1,0 +1,24 @@
+identity:
+  author: ka-ggg
+  name: table_cleaner
+  label:
+    en_US: Table Cleaner
+    zh_Hans: 表格清洗
+  description:
+    en_US: >-
+      Deterministic, rule-based CSV and XLSX inspection and cleaning. Returns an English
+      quality/change report and, for clean_table, a cleaned CSV or XLSX file. No credentials
+      or external API calls are required.
+    zh_Hans: >-
+      基于显式规则的确定性 CSV/XLSX 检查与清洗，返回英文检查/变更报告；
+      clean_table 还会返回清洗后的 CSV 或 XLSX 文件。无需凭据，不调用外部服务。
+  icon: icon.svg
+  tags:
+    - productivity
+    - business
+extra:
+  python:
+    source: provider/table_cleaner.py
+tools:
+  - tools/inspect_table.yaml
+  - tools/clean_table.yaml

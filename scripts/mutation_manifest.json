@@ -1,0 +1,408 @@
+[
+  {
+    "id": "safe-nul-check",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if data.startswith((b\"\\xff\\xfe\", b\"\\xfe\\xff\")) or b\"\\x00\" in data[:1024]:",
+    "new": "if data.startswith((b\"\\xff\\xfe\", b\"\\xfe\\xff\")):",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "safe-entity-check",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if b\"<!doctype\" in probe or b\"<!entity\" in probe:",
+    "new": "if b\"<!doctype\" in probe:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "safe-tail",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "self.tail = probe[-16:]",
+    "new": "self.tail = probe[-1:]",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "safe-tag-reset",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "elif byte == 62:  # >\n                        self.state = 0\n                        self.tag_bytes = 0",
+    "new": "elif byte == 62:  # >\n                        self.state = 0",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "safe-tag-all-gt",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "self.tag_bytes > self.max_tag_bytes",
+    "new": "self.tag_bytes >= self.max_tag_bytes",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "safe-quote-gt",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "self.quote_bytes > self.max_quote_bytes",
+    "new": "self.quote_bytes >= self.max_quote_bytes",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "iter-depth-gt",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if depth > max_depth:\n                        raise _aux_too_large(part, \"xml_depth\", depth, max_depth)",
+    "new": "if depth >= max_depth:\n                        raise _aux_too_large(part, \"xml_depth\", depth, max_depth)",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "zip-limit-gt",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if len(infos) > limit_zip:",
+    "new": "if len(infos) >= limit_zip:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "zip-compress-check",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):",
+    "new": "if info.compress_type not in (zipfile.ZIP_STORED,):",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "zip-encrypted",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if info.flag_bits & 0x1:",
+    "new": "if False:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "active-strip-detect",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "                low_name = name.casefold()",
+    "new": "                low_name = \"\"",
+    "tests": [
+      "tests/test_review7_fixes_core.py"
+    ]
+  },
+  {
+    "id": "sheet-rid-missing",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if not sname or not rid or rid not in workbook_rels:",
+    "new": "if not sname:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "sheet-rid-suffix",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if suffix not in (\"worksheet\", \"chartsheet\"):",
+    "new": "if suffix != \"worksheet\":",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "selected-elements",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if sheet_elements > max_xml_elements:",
+    "new": "if False:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "selected-attrs",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if sheet_attributes > max_xml_attributes:",
+    "new": "if False:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "selected-text",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if sheet_text_bytes > max_xml_text:",
+    "new": "if False:",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "styles-budget",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "style_budget = _XmlBudget(max_elements, max_attrs, max_text, aux_elements=aux_elements)",
+    "new": "style_budget = None",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "manifest-budget",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "manifest_budget = _XmlBudget(manifest_elements, manifest_elements * 4, current_max_manifest_bytes() * 4)",
+    "new": "manifest_budget = None",
+    "tests": [
+      "tests/test_review8_fixes_core.py"
+    ]
+  },
+  {
+    "id": "sanitize-shared-inline",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "                    if ctype == \"s\":\n                        try:\n                            idx = int(v_text.strip())",
+    "new": "                    if False:\n                        try:\n                            idx = int(v_text.strip())",
+    "tests": [
+      "tests/test_review8_fixes_core.py",
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "sanitize-keep-merges",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "        elif lname == \"mergeCells\":",
+    "new": "        elif False:",
+    "tests": [
+      "tests/test_review8_fixes_core.py"
+    ]
+  },
+  {
+    "id": "active-strip-warning",
+    "file": "cleaning/io.py",
+    "old": "        if prepared.stripped_active:",
+    "new": "        if False:",
+    "tests": [
+      "tests/test_review7_fixes_core.py"
+    ]
+  },
+  {
+    "id": "zwsp-idempotent",
+    "file": "cleaning/export.py",
+    "old": "        if isinstance(value, str) and value.startswith(prefix):",
+    "new": "        if False:",
+    "tests": [
+      "tests/test_review7_fixes_core.py"
+    ]
+  },
+  {
+    "id": "env-legacy",
+    "file": "cleaning/limits.py",
+    "old": "    if \"TABLE_CLEANER_MAX_MANIFEST_KB\" in os.environ:",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review7_fixes_core.py"
+    ]
+  },
+  {
+    "id": "encoding-lower",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "if match and match.group(1).lower() not in (b\"utf-8\", b\"utf8\"):",
+    "new": "if match and match.group(1) not in (b\"utf-8\", b\"utf8\"):",
+    "tests": [
+      "tests/test_review6_guards.py"
+    ]
+  },
+  {
+    "id": "plugin-error-gt",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "if len(message) > MAX_ERROR_CHARS:",
+    "new": "if len(message) >= MAX_ERROR_CHARS:",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-param-bytes",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "total = sum(len(value.encode(\"utf-8\")) for value in parameters.values() if isinstance(value, str))",
+    "new": "total = sum(len(value) for value in parameters.values() if isinstance(value, str))",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-param-gt",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "if total > MAX_PARAM_CHARS:",
+    "new": "if total >= MAX_PARAM_CHARS:",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-report-gt",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "if total > MAX_REPORT_BYTES:",
+    "new": "if total >= MAX_REPORT_BYTES:",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-entry-gt",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "if self.used > self.limit:",
+    "new": "if self.used >= self.limit:",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-header-gt",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "if number > MAX_HEADER_ROW:",
+    "new": "if number >= MAX_HEADER_ROW:",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-expr-gt",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "if computed and len(right) > MAX_EXPRESSION_CHARS:",
+    "new": "if computed and len(right) >= MAX_EXPRESSION_CHARS:",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "plugin-error-fallback",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "return f\"Processing failed (error code: {exc.code}).\"",
+    "new": "return \"Processing failed.\"",
+    "tests": [
+      "tests/test_review6_guards_plugin.py"
+    ]
+  },
+  {
+    "id": "csv-field-guard",
+    "file": "cleaning/io.py",
+    "old": "    if _csv_fields_exceed(text, delimiter, lim.max_cols):",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "shared-expansion-align",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "    expanded_limit = min(current_max_expanded_bytes(), lim.max_upload_bytes)",
+    "new": "    expanded_limit = current_max_expanded_bytes()",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "tag-cap-4096",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "        max_tag_bytes: int | None = 4_096,",
+    "new": "        max_tag_bytes: int | None = 65_536,",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "tag-name-budget",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "                sheet_text_bytes += len(tag.encode(\"utf-8\")) + sum(",
+    "new": "                sheet_text_bytes += sum(",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "computed-empty-warning",
+    "file": "cleaning/transform.py",
+    "old": "    if len(result) and result.isna().all():",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review9_fixes_core.py"
+    ]
+  },
+  {
+    "id": "csv-stray-quote-guard",
+    "file": "cleaning/io.py",
+    "old": "        if char == '\"' and field_start:",
+    "new": "        if char == '\"':",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "csv-decoded-budget",
+    "file": "cleaning/io.py",
+    "old": "    if decoded_bytes > limits.max_upload_bytes:",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "json-control-escape-estimate",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "            total += 2 if char in \"\\b\\f\\n\\r\\t\" else 6",
+    "new": "            total += 1",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "report-render-precheck",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "    _ensure_json_budget(payload)  # 先估算 JSON，控制字符/超长表头放大在渲染与 dumps 之前拦截",
+    "new": "    pass",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "headers-trim-warning",
+    "file": "cleaning/io.py",
+    "old": "    if trimmed:\n        notices.append(",
+    "new": "    if False:\n        notices.append(",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "illegal-character-catch",
+    "file": "cleaning/export.py",
+    "old": "    except IllegalCharacterError as exc:",
+    "new": "    except LookupError as exc:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "autoselect-mixed-message",
+    "file": "cleaning/xlsx_scan.py",
+    "old": "                        if len(skipped) == total:",
+    "new": "                        if True:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  },
+  {
+    "id": "computed-empty-renderer",
+    "file": "dify-plugin/tools/_adapter.py",
+    "old": "    if code == \"computed_all_empty\":",
+    "new": "    if False:",
+    "tests": [
+      "tests/test_review10_fixes_core.py"
+    ]
+  }
+]

@@ -6,7 +6,16 @@ import time
 
 
 class TableError(ValueError):
-    """可以直接展示给用户的中文错误提示。"""
+    """可以直接展示给用户的中文错误提示。
+
+    ``code`` / ``params`` 是新增的可选结构化字段（不改变原有构造方式与中文文案）：
+    适配层按稳定 ``code`` 渲染英文错误，不解析中文自由文本。
+    """
+
+    def __init__(self, message: str, *, code: str = "error", params: dict[str, object] | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.params: dict[str, object] = dict(params or {})
 
 
 class Deadline:
@@ -32,5 +41,7 @@ class Deadline:
         raise TableError(
             f"{what}已经超过 {self.seconds:g} 秒还没完成，为免手机卡死已停止。"
             "请把文件拆小（或一次少勾几张工作表/文件），"
-            "也可以在左侧「高级设置 → 处理超时」里调大秒数。"
+            "也可以在左侧「高级设置 → 处理超时」里调大秒数。",
+            code="timeout",
+            params={"seconds": self.seconds},
         )

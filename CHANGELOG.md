@@ -3,6 +3,66 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本号规则：修 bug 升末位（2.0.0 → 2.0.1），加功能升中位，不兼容改动升首位。
 
+## [Unreleased] — M1 Dify 插件
+
+### 新增
+
+- **Dify 插件骨架（`dify-plugin/`）**：Tool 插件 `table_cleaner`，提供 `inspect_table` 与
+  `clean_table` 两个工具；英文主文案、`PRIVACY.md`、`readme/README_zh_Hans.md`、`_assets/icon.svg`；
+  运行依赖仅 `dify_plugin`、`pandas`、`openpyxl`。Phase M1 本地验证，不提交 Marketplace。
+- **核心最小向后兼容扩展**：
+  - `clean_bytes` 新增可选 `sheet`、`sample`；`inspect_bytes` 新增可选 `sheet`；默认行为不变。
+  - 新增 `Notice`、`STEP_KEYS`、`ISSUE_KEYS`；`CleanResult` / `InspectResult` / `CleanReport` /
+    `LoadedTable` 新增结构化字段（`step_items`、`notice_items`、`load_notice_items`、`removed_sample`）。
+  - `TableError` 新增可选 `code` / `params`，中文原文与旧构造方式不变；插件据此输出英文错误与警告。
+- **核心同步脚本**：`scripts/sync_dify_plugin_core.py` 只复制 `cleaning/` 运行时文件到
+  `dify-plugin/cleaning/`，`--check` 校验一致性；生成物不入库。
+- **测试**：新增 `tests/test_dify_plugin.py` 与 `tests/test_dify_plugin_core.py`，覆盖两工具成功/错误路径、
+  英文文案、假文件、虚构 CSV/XLSX（GBK、空/重复表头、合并单元格、千分位、公式开头、多工作表、超限、坏文件）；
+  同步修复 `tests/test_v250_release.py` 与当前 README 结构不一致的既有断言。
+- **已知限制**：M2 真实 Dify 环境端到端、`minimum_dify_version`、`create_blob_message` meta 行为与
+  `network.domains` 未在真实 Dify 验证；M4 公开提交前需用户确认插件名/账号/联系方式与对外口径。
+
+### 修复（PR #26 多棱镜审查阻塞项）
+
+- 列名列表参数不再删除全角 `＝`（`drop_columns="a＝b"` 只精确匹配列名；匹配不上给警告）；
+  改名对含全角 `＝` 的列名也支持用 ASCII `=` 分隔。
+- 重命名产生重复目标列名（`a=x, b=x`）时抛 `duplicate_rename_target` 明确报错，不再导出重复列/XLSX 崩溃。
+- 脱敏：`removed_sample` 只保留最终仍存在的列（已删列不带出原值，改名映射为新列名）；转换失败警告不再带原值样例。
+- XLSX 预检改用流式 XML 扫描：无 `r` 属性单元格按同行顺序计列，覆盖 `sharedStrings.xml` 与内联文本；新增单格字符上限 `MAX_CELL_CHARS`（默认 32767，环境变量可调），超限读取与 XLSX 导出均明确报错不截断。
+- 删光所有列抛 `no_columns_after_clean`；清洗后剩 0 行输出仅表头文件并在报告中警告，`allow_empty=True` 让 `clean→inspect` 链路可继续读入表头文件（核心默认行为不变）。
+- 限额/超时：插件用上传元数据 `size` 在下载前预检 10 MB；`clean_bytes` 用单个 `Deadline` 覆盖读取/清洗/导出；插件新增 `header_row` 上界 10000 与规则总条数 500 上限。
+- 兼容与文档：`LoadedTable` / `CleanReport` 改为保持旧 4 元组解包的 tuple 子类（`notice_items` 为附加属性）；同步脚本清理目标前校验符号链接/文件类型/目录名；API.md、README、PRIVACY、工具 YAML 限额同步更新。
+
+### 修复（PR #26 全套复审阻塞项）
+
+- `removed_sample` 改为按列血缘追踪：删 `secret` 后再计算/改名出同名 `secret` 不会把已删列原值带进报告或 JSON。
+- 自动选表：有数据行的工作表优先，找不到才回退只有表头的工作表；`allow_empty` 不再让第一张表头表遮住后面的数据表。
+- 表头/新列名超长（> `MAX_CELL_CHARS`）在读取、改名、计算列和导出时明确报 `header_too_large`，不再被 XLSX 静默截断。
+- XLSX 预检按选中表范围执行：未选表的超长格/未引用 sharedString 不再让正常表打不开；跳过语义保留。
+- 预检资源模型：新增行号跨度（`limit_row_span`）、单元格元素总数（`limit_cells`，含同坐标重复）、共享字符串引用展开字节（`limit_expanded_bytes`，默认 32MB）与导出总字节预算（`export_too_large`，默认 50MB）。
+- 插件规则条数上限在解析时逐条生效（不再先 O(n²) 解析 2000+ 条再拒绝）；`parse_names` 保留列名中的全角 `＝`；`parse_pairs` 与插件一致优先 ASCII `=`；报告 Markdown 转义、JSON 保持结构化；`formula_mode=off` 不向 LLM/工具参数开放。
+- sync 脚本拒绝 source 内部目标与父链含符号链接；`LoadedTable` / `CleanReport` 补齐 `_fields` / `_asdict` / `_replace` / `_make` 并保持 pickle/解包兼容；文档同步。
+
+### 修复（PR #26 第十轮复审：预算外物化时机与副本叠加）
+
+- CSV 引号状态机与 stdlib `csv.reader` 语义对齐（引号只在字段起始生效、`""` 转义、多行引号字段、字段中杂散引号按字面），流式字段超限在 `csv.reader`/pandas 之前早停；新增引号/转义/多行/分隔符/CRLF 用例。
+- 报告预算前置：新增不物化 JSON 的 UTF-8/转义字节估算器，`inspect_table`/`clean_table` 在渲染文本与 `json.dumps` 之前拦截控制字符表头造成的 JSON 放大（`report_too_large`）；保留精确边界测试。
+- GBK/GB18030 编码放大与类型转换副本链：CSV 改为单次严格解码并复用文本预检，新增解码后 UTF-8 文本预算 `<= upload limit`（`limit_decoded_bytes`）；最坏 GBK + to_number 副本场景校准 RSS < 256 MiB（约 220 MB）。
+- 三个缺失英文渲染的 Notice code 补齐（`computed_all_empty`、`rename_duplicate_source`、`xlsx_active_content_stripped`），并覆盖全部 core Notice code；表头空白去除新增 `headers_trimmed` 警告（不再误报为重复列名）。
+- 文档预算数字与实现对齐：选中工作表与 styles 分开写清（core 工作表 6,505,000 元素 vs styles 辅助上限 100,000 元素；plugin 工作表/styles 均 75,000 元素），共享串文本 <= min(20 MB, upload)，CSV 解码预算；文档测试直接断言实现常量计算出的真实数字。
+- 真正删除死代码 `_scan_aux_part` 与 `_SafeStream.tag_len`，CHANGELOG 声明与代码一致。
+- 次要：XLSX 导出捕获 `IllegalCharacterError` 转为 `xlsx_illegal_character`；自动选表在部分表超限、其余仅表头/为空时给出准确文案；宏表/对话框表（`xl/macrosheets/*`、`xl/dialogsheets/*`）净化时剥离并提示 `xlsx_active_content_stripped`；补 L5 二十处精确性回归测试。
+
+### 架构（PR #26 第八/九轮复审：净化 zip 管线与预算外维度）
+
+- 预检后重建只含白名单部件的内存净化 zip 再交给 openpyxl/pandas：`[Content_Types].xml`、`_rels/.rels`、最小 `xl/workbook.xml`、最小 workbook rels、选中工作表（仅保留 sheetData 值与 mergeCells；共享串按需转 inlineStr、inline 富文本展平、公式剥离保留缓存值、保留样式索引）、可选 `xl/styles.xml`、保留 date1904。
+- 未读部件不解析/不进入 pandas：`[Content_Types].xml`、docProps、chartsheets、drawings、charts、批注、透视表、外部超链接、threadedComments、slicerCache、richData、theme、未引用 sharedStrings、未选工作表；共享串懒解析，88 万未引用条目完全不读。
+- VBA 宏（vbaProject）、ActiveX、ctrlProps、嵌入 OLE 部件在净化时剥离并提示 `xlsx_active_content_stripped`，公开口径写入 README/PRIVACY/zh/YAML。
+- 加载前预算：选中表/styles 各自受缩放 XML 预算（插件 75,000 元素 / 110,000 属性 / 20 MB 文本）；清单/workbook rels 100,000 元素且各 8 MB；被引用 sharedStrings 160,000 元素（全局 500,000）；共享串/内联文本展开 <= min(32 MB, 上传上限)；XML 标签（含 xmlns URI）单标签 <= 4,096 字节，标签名/属性值字节计入预算；CSV 宽行流式数字段超限早停；超限在加载前拦截，不进入 pandas/openpyxl。
+- 超时为 30 秒协作式软上限；256 MB 进程内存为校准目标；文档明确 Core 默认、Plugin 覆盖、派生 XML 预算三套口径；计算列全空结果新增 `computed_all_empty` 警告；修复 `quote_bytes` 语义、zwsp 幂等、旧 `TABLE_CLEANER_MAX_MANIFEST_KB` 环境变量兼容；删除旧预检/共享串死代码。
+- 新增 `tests/test_review8_fixes_core.py`、`tests/test_review9_fixes_core.py` 与 `scripts/mutation_check.py` + `scripts/mutation_manifest.json`（可复现变异清单）；RSS 校准改为共享串顶格场景子进程 `/proc/self/status VmHWM`（约 216 MiB < 256 MiB）。
+
 ## [2.5.0] — 2026-11-21
 
 > 交互与发现性版本：**清洗语义、默认值、上限、公共 API、引擎与 DSL 均未变**，CLI / HTTP API /

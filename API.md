@@ -4,6 +4,24 @@
 > `__all__` 之外的名字一律视为内部实现，不承诺兼容。旧版 `from cleaning import ...`
 > 的导入路径保持可用；新增导出只增不删。
 
+## 预算真相（Core / Plugin / 派生 XML）
+
+- **Core defaults（`cleaning.Limits`）**：上传 10 MB、行 500,000、列 1,000、单元格 2,000,000、
+  XLSX 解压 200 MB、超时 60 秒；核心派生 XML 预算：选中工作表 6,505,000 元素 / 9,010,000 属性 /
+  20 MB 文本；styles 100,000 元素（辅助部件上限，min(6,505,000,100,000)）/ 9,010,000 属性 / 20 MB 文本；
+  清单/workbook rels 100,000 元素且各 8 MB；被引用 sharedStrings 500,000 元素且文本 <= min(20 MB, 上传上限)；
+  CSV 解码 UTF-8 文本 <= 上传上限（GBK/GB18030 放大计入）；导出 50 MB。
+- **Plugin overrides**：上传 10 MB、行 10,000、列 200、单元格 20,000、XLSX 解压 16 MB、
+  `header_row` 10,000、规则 500、参数 64 KB、报告 512 KB、超时 30 秒（协作式软上限，无硬杀）；
+  派生 XML 预算：选中工作表 75,000 元素 / 110,000 属性 / 20 MB 文本；styles 75,000 元素
+  （min(75,000, 辅助上限 100,000)）/ 110,000 属性 / 20 MB 文本；清单/workbook rels 100,000 元素且各
+  8 MB；被引用 sharedStrings 160,000 元素（全局上限 500,000）且文本 <= min(20 MB, 上传上限)；
+  共享串/内联展开 <= min(32 MB, 上传上限)；CSV 解码 UTF-8 文本 <= 10 MB（GBK/GB18030 放大计入）。
+- **Derived XML budgets**：选中表/styles 与清单/共享串分别计数；未读部件（docProps/chartsheets/
+  drawings/comments/pivots/themes/未引用 sharedStrings/未选表等）不解析；VBA/ActiveX/ctrlProps/
+  嵌入 OLE 剥离并提示 `xlsx_active_content_stripped`；XML 起始标签（含 xmlns URI）上限 4,096 字节；
+  标签名与属性值字节计入预算；256 MB 进程内存是校准目标而非 OS 硬限制。
+
 ## 1. 边界与承诺
 
 - **入口层**：`app.py`（Streamlit）、`table-cleaner`（CLI）、`table-cleaner-api`（本地 HTTP）
@@ -11,7 +29,10 @@
   `cleaning.export` 等内部模块；该约束由 `tests/test_v23_public_api.py` 自动检查。
 - **规则载体**：`CleanOptions` 与 `ColumnOps` 是唯一的规则载体，界面、CLI、API 不各拼一套参数。
 - **错误约定**：用户可见错误统一抛 `TableError`，消息为中文；入口层负责收敛为退出码/HTTP 错误，
-  不把英文堆栈抛给用户。
+  不把英文堆栈抛给用户。`TableError` 新增可选 `code` 与 `params`（稳定错误码与参数，供英文适配层
+  渲染，不解析中文原文）；旧构造方式 `TableError("中文消息")` 保持可用（`code="error"`）。
+- **结构化说明**：`Notice` 提供稳定 `code`、原中文 `message` 与英文渲染参数 `params`；`notes` /
+  `load_notes` 与中文报告保持原样，新增的 `notice_items` / `load_notice_items` 与之一一对应。
 - **版本**：`cleaning.__version__` 为包版本；模板格式版本单独用 `template_version` 表示。
 
 ## 2. 版本与上限
@@ -19,7 +40,7 @@
 | 名字 | 用途 |
 | --- | --- |
 | `__version__` | 包版本字符串，当前 `2.5.0` |
-| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖 |
+| `MAX_UPLOAD_BYTES` / `MAX_ROWS` / `MAX_COLS` / `MAX_CELLS` / `MAX_CELL_CHARS` / `MAX_EXPANDED_BYTES` / `MAX_EXPORT_BYTES` / `MAX_AUX_ELEMENTS` / `MAX_AUX_TEXT_BYTES` / `MAX_SHEETS` / `MAX_MANIFEST_BYTES` / `MAX_MANIFEST_ELEMENTS` / `MAX_SHARED_STRINGS_ELEMENTS` / `MAX_XLSX_UNCOMPRESSED_BYTES` | 现行默认上限常量；运行时可被 `TABLE_CLEANER_*` 环境变量覆盖（单格/表头 32767 不截断、共享串展开 min(32MB, 上传上限)、导出总量 50MB、工作表 256 个、清单 100k 元素/8MB、被引用 sharedStrings 全局 500k 元素） |
 | `API_MAX_JOBS` / `API_MAX_BODY_BYTES` / `API_READ_TIMEOUT_SECONDS` | 本地 HTTP API 雏形的内存任务数、请求体上限、正文读取超时 |
 | `EXCEL_MAX_ROWS` / `EXCEL_MAX_COLS` | Excel 格式硬上限，导出时使用 |
 | `CHUNK_ROWS` / `CHUNK_THRESHOLD_ROWS` / `DEFAULT_TIMEOUT_SECONDS` | 分块与硬超时默认值 |
@@ -34,8 +55,8 @@
 | 名字 | 用途 |
 | --- | --- |
 | `ALLOWED_EXTS` / `CSV_DELIMITERS` / `XLSX_ONE_SHEET_HINT` | 支持的扩展名、CSV 分隔符表、XLSX 单表提示 |
-| `LoadedTable(df, notes, sheet_name, sheet_names)` | 读取结果：数据、非阻断说明、实际工作表名、工作簿全部表名 |
-| `load_table(filename, data, sheet=None, header_row=1, timeout=None, limits=None)` | 按扩展名读取 CSV/XLSX；类型/大小/空文件/损坏/超限均抛中文 `TableError` |
+| `LoadedTable(df, notes, sheet_name, sheet_names)` | 读取结果：数据、非阻断说明、实际工作表名、工作簿全部表名；保持旧 4 元组解包兼容，`notice_items` 为附加属性 |
+| `load_table(filename, data, sheet=None, header_row=1, timeout=None, limits=None, allow_empty=False, deadline=None)` | 按扩展名读取 CSV/XLSX；类型/大小/空文件/损坏/超限/单格超长均抛中文 `TableError`；默认仍拒绝只有表头的空数据行文件，`allow_empty=True` 时允许（插件 clean→inspect 链路使用）；`deadline` 可复用上层总超时 |
 | `check_xlsx_uncompressed_size(data, limits=None)` | 解压体积预检，防压缩炸弹 |
 | `xlsx_sheet_names(archive)` / `pick_xlsx_sheet(...)` / `scan_part(...)` / `scan_xlsx_sheet(...)` / `limit_reason(exc)` | XLSX 流式预检与选表 |
 | `count_data_merges(archive, part, header_rows=1)` | 统计数据区合并单元格数量 |
@@ -45,7 +66,7 @@
 | 名字 | 用途 |
 | --- | --- |
 | `MISSING_RULE` / `DUPLICATE_RULE` / `SPACE_ISSUE` / `FORMULA_ISSUE` | 判定口径唯一文案 |
-| `CleanReport(df, steps, removed, notes)` | 清洗结果：数据、每步删行数、被删样例、说明 |
+| `CleanReport(df, steps, removed, notes)` | 清洗结果：数据、每步删行数、被删样例、说明；保持旧 4 元组解包兼容，`notice_items` 为附加属性，`step_items` 为属性 |
 | `find_missing(df)` / `missing_mask(df)` / `find_suspicious(df)` / `summarize(df)` | 检查空值、可疑格式、前后统计 |
 | `clean_data(df, ...)` | 只按行规则清洗，返回 DataFrame |
 | `clean_report(df, ...)` / `clean_table(df, options, ..., engine="pandas")` | 行清洗 + 列变换；`clean_table` 是入口层推荐用法。`engine` 是 v2.4.0 内部预览：默认 `pandas`，可选 `polars`；CLI/API/UI 不传 |
@@ -101,10 +122,16 @@
 
 | 名字 | 用途 |
 | --- | --- |
-| `CleanResult` | 编程式清洗结果：来源文件名、建议输出名、文件字节、前后行数、步骤、说明、报告文本 |
-| `InspectResult` | 只检查结果：行列、列名、空值、重复行、可疑格式、读取说明、报告文本 |
-| `clean_bytes(filename, data, options, ..., engine="pandas")` | 对内存中的文件字节执行一次完整清洗并导出。`engine` 同上，默认 `pandas`；未安装 Polars 时显式请求 `polars` 抛中文 `TableError`，不静默回落 |
-| `inspect_bytes(filename, data, ...)` | 只检查不清洗，返回结构化结果与中文报告 |
+| `CleanResult` | 编程式清洗结果：来源文件名、建议输出名、文件字节、前后行数、步骤、说明、报告文本；新增 `step_items`（稳定 step key + 删行数）、`notice_items`/`load_notice_items`（结构化说明）、`removed_sample`（被删样例，最多 sample 行） |
+| `InspectResult` | 只检查结果：行列、列名、空值、重复行、可疑格式、读取说明、报告文本；新增 `load_notice_items` |
+| `clean_bytes(filename, data, options, ..., sheet=None, sample=0, allow_empty=False, engine="pandas")` | 对内存中的文件字节执行一次完整清洗并导出；单个 `Deadline` 覆盖读取/清洗/导出全流程。`engine` 同上，默认 `pandas`；`sheet` 只对 XLSX 生效，`sample>0` 时 `removed_sample` 只保留最终仍存在的列（已删列不带出原值，改名用新列名），`allow_empty=True` 允许只有表头的输入，默认值保持旧行为 |
+| `inspect_bytes(filename, data, ..., sheet=None, allow_empty=False)` | 只检查不清洗，返回结构化结果与中文报告；`sheet` 只对 XLSX 生效；`allow_empty=True` 允许只有表头的文件 |
+| `Notice` / `STEP_KEYS` / `ISSUE_KEYS` | 结构化说明载体、行步骤中文标签到稳定 key 的映射、可疑格式中文标签到稳定 key 的映射；`conversion_failed` 的 `params` 不含原始单元格值（中文原文保持兼容），适配层警告脱敏 |
+
+### 8.2 错误 code 与安全边界（v2.5.0+）
+
+- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`duplicate_sheet_names` / `limit_sheets`（重名工作表/工作表数上限）、`xlsx_aux_too_large`（sharedStrings/workbook/styles 元素/文本/字节预算）、`limit_decoded_bytes`（CSV 解码后 UTF-8 文本超上传上限）、`xlsx_illegal_character`（XLSX 导出遇到不可打印控制字符）、`invalid_column_ref` / `duplicate_cell_ref`（>3 字母列引用、同坐标/同行重复）、`computed_result_too_large`（计算列结果 >100 位）、`timeout`（总超时，含检查末端与导出）等；CSV 预检逐记录统计最大列数（宽行早停）；清理后按最终行列再次校验列数/单元格上限；导出预算按所有列实际字符串化 UTF-8 字节计，并支持重复列名。
+- XLSX 预检覆盖无 `r` 属性单元格、稀疏行号跨度、单元格元素总数、单格长度与共享字符串引用展开字节；预检按选中表范围进行（自动选表优先有数据行的工作表，只有表头表仅作回退），未引用共享字符串/未选表的超长格不会拖死正常表。
 | `render_report(result)` | 把 `CleanResult` / `InspectResult` 渲染成终端/Markdown 可读文本 |
 | `options_from_rules(rules)` | 模板规则字典 → `CleanOptions` |
 

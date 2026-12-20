@@ -9,12 +9,13 @@
 from __future__ import annotations
 
 import re
-from typing import Callable, NamedTuple
+from typing import Any, Callable
 
 import pandas as pd
 
 from .errors import Deadline
 from .limits import CHUNK_ROWS, CHUNK_THRESHOLD_ROWS
+from .notices import STEP_KEYS, Notice
 
 DUPLICATE_RULE = "所有列的值都完全相同的行才算重复行，清洗时保留第一次出现的那一行。"
 MISSING_RULE = (
@@ -51,11 +52,74 @@ _NON_TEXT_INFER_KINDS = frozenset(
 ProgressCallback = Callable[[int, int], None]  # (已处理行数, 总行数)
 
 
-class CleanReport(NamedTuple):
-    df: pd.DataFrame
-    steps: dict[str, int]  # 已执行的每一步删掉多少行（按执行顺序）
-    removed: pd.DataFrame  # 被删掉的行样例（含「删除原因」列，最多 sample 行）
-    notes: tuple[str, ...] = ()  # 列变换等步骤的说明（v2.0.0）
+class CleanReport(tuple):
+    """行清洗结果：保持旧 4 元组解包兼容，结构化说明在 ``notice_items`` 属性。"""
+
+    _fields = ("df", "steps", "removed", "notes")
+    __match_args__ = ("df", "steps", "removed", "notes")
+    notice_items: tuple[Notice, ...]
+
+    def __new__(
+        cls,
+        df: pd.DataFrame,
+        steps: dict[str, int],
+        removed: pd.DataFrame,
+        notes: tuple[str, ...] = (),
+        notice_items: tuple[Notice, ...] = (),
+    ) -> "CleanReport":
+        self = super().__new__(cls, (df, steps, removed, notes))
+        self.notice_items = tuple(notice_items)  # 结构化警告（含行规则里缺失列等）
+        return self
+
+    def __getnewargs__(self) -> tuple[object, ...]:
+        return (self[0], self[1], self[2], self[3])
+
+    def _asdict(self) -> dict[str, object]:
+        return {"df": self[0], "steps": self[1], "removed": self[2], "notes": self[3]}
+
+    def _replace(self, **kwargs: object) -> "CleanReport":
+        values: dict[str, object] = {
+            "df": self[0],
+            "steps": self[1],
+            "removed": self[2],
+            "notes": self[3],
+        }
+        for key in kwargs:
+            if key not in values:
+                raise ValueError(f"Got unexpected field names: {key!r}")
+        values.update(kwargs)
+        return CleanReport(
+            values["df"],
+            values["steps"],  # type: ignore[arg-type]
+            values["removed"],
+            values["notes"],  # type: ignore[arg-type]
+            notice_items=getattr(self, "notice_items", ()),
+        )
+
+    @classmethod
+    def _make(cls, iterable: Any) -> "CleanReport":
+        return cls(*iterable)
+
+    @property
+    def df(self) -> pd.DataFrame:
+        return self[0]
+
+    @property
+    def steps(self) -> dict[str, int]:
+        return self[1]
+
+    @property
+    def removed(self) -> pd.DataFrame:
+        return self[2]
+
+    @property
+    def notes(self) -> tuple[str, ...]:
+        return self[3]
+
+    @property
+    def step_items(self) -> tuple[tuple[str, int], ...]:
+        """把中文 step 标签映射成稳定 key（保持原执行顺序）。"""
+        return tuple((STEP_KEYS.get(label, label), removed) for label, removed in self.steps.items())
 
 
 # ---------------------------------------------------------------- 检查
@@ -221,6 +285,26 @@ def clean_report(
     chunk_rows 显式传入时强制分块（测试用小块验证分块结果与整表一致）。
     """
     out = df.reset_index(drop=True)  # 原始行号唯一，后面用它定位被删掉的行
+    all_columns = set(out.columns)
+    notice_items: list[Notice] = []
+    missing_dedupe = [col for col in (dedupe_on or []) if col not in all_columns]
+    if missing_dedupe:
+        notice_items.append(
+            Notice(
+                "column_missing_dedupe",
+                f"要按列去重的列不存在，已忽略：{'、'.join(missing_dedupe)}。",
+                {"columns": missing_dedupe},
+            )
+        )
+    missing_drop = [col for col in (drop_missing_in or []) if col not in all_columns]
+    if missing_drop:
+        notice_items.append(
+            Notice(
+                "column_missing_drop_missing",
+                f"要删除空值行的列不存在，已忽略：{'、'.join(missing_drop)}。",
+                {"columns": missing_drop},
+            )
+        )
     steps: dict[str, int] = {}
     samples: list[pd.DataFrame] = []
     left = sample
@@ -260,7 +344,7 @@ def clean_report(
         progress(len(out), len(out))
 
     removed = pd.concat(samples) if samples else df.head(0).assign(删除原因="")
-    return CleanReport(out.reset_index(drop=True), steps, removed)
+    return CleanReport(out.reset_index(drop=True), steps, removed, notice_items=tuple(notice_items))
 
 
 # ---------------------------------------------------------------- 公式判断
@@ -275,13 +359,26 @@ def _looks_like_formula(value: object) -> bool:
     """
     if not isinstance(value, str) or not value:
         return False
-    probe = value.lstrip(_INVISIBLE + " \t\r\n")
-    if not probe:
+    # 跳过前置空白/不可见/控制字符：旧实现逐字符 probe[1:] 会反复复制后缀，长前缀单元格
+    # （上限 32767 字符）上是 O(n²)。先让 str.lstrip() 在 C 层一次剥掉所有 isspace()
+    # 空白（与逐字符 isspace() 口径完全一致），再用索引扫描处理剩下的不可见/控制字符；
+    # 两段都是 O(n)，任何前置字符组合都不会退回平方复杂度。
+    probe = value.lstrip()
+    index = 0
+    length = len(probe)
+    while index < length:
+        char = probe[index]
+        if char in _INVISIBLE or char.isspace() or ord(char) < 32 or ord(char) == 127:
+            index += 1
+        else:
+            break
+    if index >= length:
         return False
-    if probe[0] in "=@":
+    first = probe[index]
+    if first in "=@＝＠":
         return True
-    if probe[0] in "+-":
-        return not _PLAIN_NUMBER_RE.fullmatch(probe.strip())
+    if first in "+-":
+        return not _PLAIN_NUMBER_RE.fullmatch(probe[index:].strip())
     return False
 
 

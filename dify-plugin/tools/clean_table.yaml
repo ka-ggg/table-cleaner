@@ -1,0 +1,265 @@
+identity:
+  name: clean_table
+  author: ka-ggg
+  label:
+    en_US: Clean Table
+    zh_Hans: 清洗表格
+description:
+  human:
+    en_US: >-
+      Clean an uploaded .csv or .xlsx table with explicit, deterministic rules. Returns the
+      cleaned CSV/XLSX file (UTF-8 BOM CSV, formula-injection protection enabled by default),
+      an English Markdown change report, and stable JSON with step counts and warnings.
+    zh_Hans: >-
+      按显式规则确定性清洗上传的 .csv 或 .xlsx 表格，返回清洗后的 CSV/XLSX 文件
+      （CSV 为 UTF-8 BOM，默认启用公式注入防护）、英文变更报告与结构化 JSON。
+  llm: >-
+    Clean an uploaded .csv or .xlsx table using explicit deterministic rules (no LLM code
+    generation). Rules run in a fixed order: exact-duplicate removal, deduplicate on
+    columns, drop rows missing values in columns, drop columns, convert numbers, convert
+    dates, rename columns, computed columns, then column order. Column list parameters use
+    one column name per line (blank lines and lines starting with # are ignored). Rename
+    lines use old=new; computed lines use new=expression where expression supports column
+    names, numbers, + - * / // % **, parentheses, round() and abs(). Returns a cleaned file
+    (files/blob), an English report (text), and stable JSON: rows_before, rows_after, steps
+    (list of key/removed), warnings, sheet_name, export_format, filename, removed_sample.
+    Limits: file size <= 10 MB, rows <= 10000, columns <= 200, cells <= 20000,
+    single cell/header <= 32767 characters, computed results <= 100 digits, row-number span <= max_rows+1, cell elements <= max cells, shared-string/inline expansion <= min(32 MB, upload limit), export payload <= 50 MB, only whitelisted parsed parts are budgeted: selected worksheet <= 75000 elements / 110000 attributes / 20 MB text; styles <= 75000 elements (min(75000, auxiliary cap 100000)) / 110000 attributes / 20 MB text, manifest/workbook rels <= 100000 elements and <= 8 MB each (core worksheet 6505000 elements / 9010000 attributes / 20 MB text; core styles 100000 elements), referenced sharedStrings <= 160000 elements and text <= min(20 MB, upload limit) at plugin limits (500000 global cap); CSV decoded UTF-8 text <= upload limit (GBK/GB18030 expansion counted), worksheets <= 256, XLSX uncompressed size <= 16 MB, header_row 1..10000, total rule lines <= 500, parameter text <= 64 KB, report output <= 512 KB, timeout 30 seconds cooperative soft deadline (no hard process kill; pre-load budgets bound work); XML start tags incl xmlns URIs <= 4096 bytes; tag names/attribute bytes budgeted. Before parsing an in-memory sanitized zip is built with only whitelisted parts (workbook, workbook rels, selected worksheet, styles, referenced shared strings as inline strings; mergeCells preserved). VBA macros/ActiveX controls/ctrlProps/embedded OLE are stripped and reported as xlsx_active_content_stripped; docProps/chartsheets/drawings/comments/pivots/themes/unused sharedStrings/unselected worksheets are not parsed.
+parameters:
+  - name: file
+    type: file
+    required: true
+    label:
+      en_US: File
+      zh_Hans: 文件
+    human_description:
+      en_US: Upload a .csv or .xlsx file. Maximum size is 10 MB.
+      zh_Hans: 上传 .csv 或 .xlsx 文件，最大 10 MB。
+    llm_description: The .csv or .xlsx table to clean.
+    form: llm
+  - name: sheet
+    type: string
+    required: false
+    label:
+      en_US: Worksheet
+      zh_Hans: 工作表
+    human_description:
+      en_US: 'XLSX only: worksheet name to read. Leave empty to auto-select the first non-empty sheet. Must be empty for CSV.'
+      zh_Hans: '仅 XLSX 使用：要读取的工作表名。留空自动选第一张非空表；CSV 请留空。'
+    llm_description: >-
+      Optional. For .xlsx files, the worksheet name to read; leave empty to auto-select the
+      first non-empty sheet. Leave empty for .csv files.
+    default: ""
+    form: llm
+  - name: header_row
+    type: number
+    required: false
+    label:
+      en_US: Header Row
+      zh_Hans: 表头行号
+    human_description:
+      en_US: Row number of the header (1-based). Default is 1.
+      zh_Hans: 表头所在行号（从 1 开始），默认 1。
+    llm_description: Optional 1-based row number of the header. Defaults to 1; must be an integer >= 1.
+    default: 1
+    min: 1
+    form: llm
+  - name: drop_duplicates
+    type: boolean
+    required: false
+    label:
+      en_US: Drop Exact Duplicate Rows
+      zh_Hans: 删除完全重复行
+    human_description:
+      en_US: Remove rows whose values are identical in every column, keeping the first occurrence.
+      zh_Hans: 删除所有列值完全相同的行，保留首次出现的那一行。
+    llm_description: When true, remove rows that are exact duplicates across all columns, keeping the first occurrence.
+    default: false
+    form: llm
+  - name: dedupe_on_columns
+    type: string
+    required: false
+    label:
+      en_US: Deduplicate On Columns
+      zh_Hans: 按列去重
+    human_description:
+      en_US: One column name per line. Rows with duplicate values in these columns are removed, keeping the first.
+      zh_Hans: 每行一个列名；按这些列去重，保留首次出现的行。
+    llm_description: >-
+      Optional column names, one per line. Keep only the first row for each unique
+      combination of values in these columns. Runs after drop_duplicates.
+    default: ""
+    form: llm
+  - name: drop_missing_in_columns
+    type: string
+    required: false
+    label:
+      en_US: Drop Rows Missing Values In Columns
+      zh_Hans: 删除指定列有空值的行
+    human_description:
+      en_US: One column name per line. Remove rows where any of these columns is blank.
+      zh_Hans: 每行一个列名；这些列中任意一列为空时删除整行。
+    llm_description: >-
+      Optional column names, one per line. Remove any row where at least one of these
+      columns is empty/blank. Runs after dedupe_on_columns.
+    default: ""
+    form: llm
+  - name: drop_columns
+    type: string
+    required: false
+    label:
+      en_US: Drop Columns
+      zh_Hans: 删除列
+    human_description:
+      en_US: One column name per line. Columns listed here are removed from the output.
+      zh_Hans: 每行一个列名；删除这些列。
+    llm_description: Optional column names, one per line, to remove from the cleaned output.
+    default: ""
+    form: llm
+  - name: to_number_columns
+    type: string
+    required: false
+    label:
+      en_US: Convert To Number Columns
+      zh_Hans: 转数字的列
+    human_description:
+      en_US: One column name per line. Valid numbers (including thousands separators) are converted; unconvertible cells keep their text and are reported.
+      zh_Hans: 每行一个列名；合法数字（含千分位）会转换，转不了的保留原文并在报告中提示。
+    llm_description: >-
+      Optional column names, one per line, to convert to numbers. Legal thousands
+      separators such as 1,000 are accepted; unconvertible non-empty cells keep their
+      original text and produce a warning.
+    default: ""
+    form: llm
+  - name: to_date_columns
+    type: string
+    required: false
+    label:
+      en_US: Convert To Date Columns
+      zh_Hans: 转日期的列
+    human_description:
+      en_US: One column name per line. Recognizable dates are converted; unconvertible cells keep their text and are reported.
+      zh_Hans: 每行一个列名；可识别的日期会转换，转不了的保留原文并在报告中提示。
+    llm_description: >-
+      Optional column names, one per line, to convert to dates. Unconvertible non-empty
+      cells keep their original text and produce a warning.
+    default: ""
+    form: llm
+  - name: rename_columns
+    type: string
+    required: false
+    label:
+      en_US: Rename Columns
+      zh_Hans: 重命名列
+    human_description:
+      en_US: One old=new mapping per line. Blank lines and # comments are ignored.
+      zh_Hans: 每行一个 旧列名=新列名；忽略空行与 # 开头行。
+    llm_description: >-
+      Optional rename mappings, one old=new pair per line. Runs after column type
+      conversion and before computed columns, so computed expressions use renamed names.
+    default: ""
+    form: llm
+  - name: computed_columns
+    type: string
+    required: false
+    label:
+      en_US: Computed Columns
+      zh_Hans: 计算列
+    human_description:
+      en_US: 'One new=expression pair per line. Safe arithmetic only: column names, numbers, + - * / // % **, parentheses, round(), abs(). Expressions are limited to 200 characters.'
+      zh_Hans: '每行一个 新列名=表达式；仅支持安全算术：列名、数字、+ - * / // % **、括号、round()、abs()，表达式最长 200 字符。'
+    llm_description: >-
+      Optional computed columns, one new=expression pair per line. Supports column names,
+      numbers, + - * / // % **, parentheses, round() and abs(); wrap column names that
+      contain spaces or parentheses in [brackets]. Expressions longer than 200 characters
+      are rejected. Failed computed columns are skipped with a warning.
+    default: ""
+    form: llm
+  - name: order_columns
+    type: string
+    required: false
+    label:
+      en_US: Order Columns
+      zh_Hans: 列排序
+    human_description:
+      en_US: One column name per line. Listed columns are moved to the front in this order; remaining columns follow.
+      zh_Hans: 每行一个列名；这些列按给定顺序排到前面，其余列保持原顺序。
+    llm_description: >-
+      Optional column names, one per line, to place first in the output in the given
+      order. Other columns follow in their existing order. Uses renamed column names.
+    default: ""
+    form: llm
+  - name: export_format
+    type: select
+    required: false
+    label:
+      en_US: Export Format
+      zh_Hans: 导出格式
+    human_description:
+      en_US: 'auto: XLSX input becomes XLSX, CSV input becomes CSV. Or force csv / xlsx.'
+      zh_Hans: 'auto：输入 XLSX 导出 XLSX，输入 CSV 导出 CSV；也可强制 csv 或 xlsx。'
+    llm_description: Output file format. auto uses the input extension; csv or xlsx forces that format.
+    options:
+      - value: auto
+        label:
+          en_US: auto (match input format)
+          zh_Hans: auto（跟随输入格式）
+      - value: csv
+        label:
+          en_US: csv
+          zh_Hans: csv
+      - value: xlsx
+        label:
+          en_US: xlsx
+          zh_Hans: xlsx
+    default: auto
+    form: llm
+  - name: formula_mode
+    type: select
+    required: false
+    label:
+      en_US: CSV Formula Protection
+      zh_Hans: CSV 公式注入防护
+    human_description:
+      en_US: 'quote: prefix risky cells (.=+-@) with an apostrophe; zwsp: prefix with a zero-width space.'
+      zh_Hans: 'quote：给危险开头的单元格加单引号；zwsp：加零宽空格。'
+    llm_description: >-
+      CSV formula-injection protection mode. quote prefixes risky cells with an apostrophe
+      (best compatibility), zwsp prefixes with a zero-width space. Protection cannot be disabled.
+    options:
+      - value: quote
+        label:
+          en_US: quote (apostrophe prefix)
+          zh_Hans: quote（单引号前缀）
+      - value: zwsp
+        label:
+          en_US: zwsp (zero-width space prefix)
+          zh_Hans: zwsp（零宽空格前缀）
+    default: quote
+    form: llm
+  - name: number_mode
+    type: select
+    required: false
+    label:
+      en_US: XLSX Number Mode
+      zh_Hans: XLSX 编号模式
+    human_description:
+      en_US: 'text: keep text like 00123 as text; number: convert numeric-looking text to numbers.'
+      zh_Hans: 'text：00123 这类文本保持文本；number：尽量把数字写法的文本转成数字。'
+    llm_description: >-
+      XLSX export number mode. text keeps values such as 00123 as text (default); number
+      converts numeric-looking text to numbers while keeping unconvertible text unchanged.
+    options:
+      - value: text
+        label:
+          en_US: text (keep 00123 as text)
+          zh_Hans: text（强制文本）
+      - value: number
+        label:
+          en_US: number (convert numeric text)
+          zh_Hans: number（尝试转数字）
+    default: text
+    form: llm
+extra:
+  python:
+    source: tools/clean_table.py

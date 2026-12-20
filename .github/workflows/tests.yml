@@ -19,6 +19,10 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # 用 dev 依赖：streamlit 固定 1.66.0，界面测试（AppTest + file_uploader）才会真跑而不是跳过
       - run: pip install -r requirements-dev.txt
+      # Dify 插件 SDK 要求 Python >=3.12（插件运行时也固定 3.12）；3.11 下插件适配层测试显式跳过
+      - name: Dify plugin SDK（仅 Python 3.12）
+        if: matrix.python-version == '3.12'
+        run: pip install -r dify-plugin/requirements.txt
       # 覆盖率只公布、不设门禁（G-13）：不配 fail_under，cleaning/ 与 app.py 分开统计，
       # 不与历史 94%/95% 合成一个数。两个 report 步骤失败只影响可见性，不阻塞合并。
       - name: 全量测试与覆盖率

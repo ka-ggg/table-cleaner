@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 import textwrap
@@ -119,7 +120,11 @@ def test_polars_engine_matches_pandas_and_really_executes(monkeypatch: pytest.Mo
     pandas_result = cleaning.clean_bytes("订单.csv", data, options, engine="pandas")
     polars_result = cleaning.clean_bytes("订单.csv", data, options, engine="polars")
     assert polars_result.data == pandas_result.data
-    assert polars_result.report_text == pandas_result.report_text
+
+    def normalize(value: str) -> str:
+        return re.sub(r"\d{4}-\d{6}", "<ts>", value)
+
+    assert normalize(polars_result.report_text) == normalize(pandas_result.report_text)
 
 
 def test_polars_engine_registers_and_unknown_engine_is_chinese(monkeypatch: pytest.MonkeyPatch):
