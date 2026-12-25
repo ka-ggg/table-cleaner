@@ -1081,6 +1081,13 @@ def show_export(
             f"（CSV：{cleaning.FORMULA_MODE_LABELS[formula_mode]}；"
             f"XLSX：{cleaning.NUMBER_MODE_LABELS[number_mode]}）"
         )
+        if exports["csv"] is not None or exports["xlsx"] is not None:
+            st.markdown(
+                "下载后还要按班级/部门拆分，或把多张表合并？试试同系列的"
+                "[表格拆分/合并](https://ka-ggg.github.io/table-split-merge/"
+                "?utm_source=table-cleaner&utm_medium=done)，"
+                "文件在浏览器本地处理，不上传。"
+            )
     else:
         st.info("先点「生成下载文件」，再选择格式下载。")
 
