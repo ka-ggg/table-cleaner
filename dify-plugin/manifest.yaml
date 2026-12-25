@@ -36,11 +36,13 @@ resource:
       enabled: false
     storage:
       enabled: false
+      size: 1048576
 plugins:
   tools:
     - provider/table_cleaner.yaml
 meta:
   version: 0.0.1
+  minimum_dify_version: 1.19.0
   arch:
     - amd64
     - arm64
@@ -51,4 +53,4 @@ meta:
 created_at: "2026-12-19T00:00:00Z"
 privacy: PRIVACY.md
 repo: https://github.com/ka-ggg/table-cleaner
-contact: https://github.com/ka-ggg/table-cleaner/issues
+contact: wdnmbdjb@gmail.com
