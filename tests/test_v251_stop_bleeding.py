@@ -497,3 +497,114 @@ def test_analytics_doc_reflects_enabled_goatcounter() -> None:
     # L6-2：统计只在落地页；落地页 → Streamlit Demo 的 UTM 当前无法被 GoatCounter 观测
     assert "无法归因" in analytics
     assert "归因口径（已埋好" not in analytics
+
+
+# ---------------------------------------------------------------- S0b 安全债回归（app/UI 层）
+
+
+def test_batch_signature_hashes_shared_data_only_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    data = b"a\n1\n"
+    jobs = [
+        cleaning.BatchJob("多表.xlsx", "表1", data),
+        cleaning.BatchJob("多表.xlsx", "表2", data),
+        cleaning.BatchJob("另一.csv", None, b"b\n2\n"),
+    ]
+    calls = []
+    original = app_module.hashlib.sha256
+
+    def counting_sha256(payload: bytes):
+        calls.append(len(payload))
+        return original(payload)
+
+    monkeypatch.setattr(app_module.hashlib, "sha256", counting_sha256)
+    first = app_module.batch_signature(jobs, cleaning.CleanOptions(), "CSV", "quote", "text")
+    assert len(calls) == 2  # 共用 bytes 的两个工作表只哈希一次
+    second = app_module.batch_signature(jobs, cleaning.CleanOptions(), "CSV", "quote", "text")
+    assert first == second
+
+
+def test_batch_total_bytes_excludes_unused_main_file() -> None:
+    class FakeUpload:
+        def __init__(self, size: int) -> None:
+            self.size = size
+
+    main = b"x" * 100
+    assert app_module._batch_total_bytes(main, 0, [FakeUpload(10)]) == 10
+    assert app_module._batch_total_bytes(main, 1, [FakeUpload(10)]) == 110
+    assert app_module._batch_total_bytes(None, 0, []) == 0
+
+
+def test_ineffective_rules_report_missing_dedupe_and_drop_columns() -> None:
+    options = cleaning.CleanOptions(dedupe_on=("gone",), drop_missing_in=("gone2",))
+    issues = app_module.collect_ineffective_rules(
+        options,
+        ["a"],
+        [],
+        [],
+        [],
+        is_drop_missing_checked=True,
+        is_dedupe_checked=True,
+    )
+    joined = "；".join(issues)
+    assert "gone" in joined and "gone2" in joined, issues
+
+
+def test_export_timeout_discards_partial_downloads(app, monkeypatch: pytest.MonkeyPatch) -> None:
+    class ExpiredDeadline:
+        expired = True
+
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def check(self, _what: str = "处理") -> None:
+            pass
+
+    monkeypatch.setattr(cleaning, "Deadline", ExpiredDeadline)
+    at = app()
+    at.get("file_uploader")[0].upload("订单.csv", _csv("订单号,金额\nA1,10\n"), "text/csv").run()
+    _button(at, "生成下载文件").click().run()
+    assert not list(at.exception)
+    exports = at.session_state["exports"]
+    assert exports["csv"] is None and exports["xlsx"] is None
+    assert "超时" in exports["csv_error"]
+    assert not any(button.label in {"下载 CSV", "下载 XLSX"} for button in at.get("download_button"))
+    assert any("按超时处理" in str(error.value) for error in at.error)
+
+
+def test_markdown_metacharacters_in_column_names_are_escaped(app) -> None:
+    hostile = "![track](https://example.com/pixel.png)"
+    at = app()
+    at.get("file_uploader")[0].upload("列名.csv", _csv(f"{hostile},金额\nA1,10\n"), "text/csv").run()
+    assert not list(at.exception)
+    rendered = [str(caption.value) for caption in at.caption]
+    rendered += [str(markdown.value) for markdown in at.markdown]
+    rendered += [str(info.value) for info in at.info]
+    assert not any("![track](https://example.com/pixel.png)" in text for text in rendered), rendered
+    assert any("\\!\\[track\\]" in text for text in rendered), rendered
+
+
+def test_app_privacy_caption_mentions_cloud_demo_and_local() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=180).run()
+    assert not list(at.exception), list(at.exception)
+    captions = [str(caption.value) for caption in at.caption]
+    assert any("Streamlit 云端" in text and "不落盘" in text and "机密" in text for text in captions), captions
+
+
+def test_env_upload_cap_above_hard_cap_warns_max_upload_size(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cleaning, "MAX_UPLOAD_BYTES", 50 * 1024 * 1024)
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=180).run()
+    assert not list(at.exception), list(at.exception)
+    widget = _by_label(at.number_input, "上传文件上限（MB）")
+    assert widget.max == 50
+    captions = [str(caption.value) for caption in at.caption]
+    assert any("maxUploadSize" in text for text in captions), captions
+
+
+def test_bare_url_in_column_name_is_not_left_as_gfm_autolink(app) -> None:
+    at = app()
+    at.get("file_uploader")[0].upload("URL列名.csv", _csv("www.evil.example,金额\nA1,10\n"), "text/csv").run()
+    assert not list(at.exception)
+    rendered = [str(caption.value) for caption in at.caption]
+    rendered += [str(markdown.value) for markdown in at.markdown]
+    assert not any("www.evil.example" in text for text in rendered), rendered
+    assert any("www\\.evil\\.example" in text for text in rendered), rendered

@@ -639,7 +639,14 @@ def _clean_report_polars(
         deadline.check("行清洗")
 
     removed = df.head(0).assign(删除原因="")
-    return CleanReport(_from_polars(frame, original=out), steps, removed)
+    notice_items = rules._missing_row_rule_notices(set(out.columns), dedupe_on, drop_missing_in)
+    return CleanReport(
+        _from_polars(frame, original=out),
+        steps,
+        removed,
+        tuple(item.message for item in notice_items),
+        notice_items=tuple(notice_items),
+    )
 
 
 # ---------------------------------------------------------------- 类型转换
