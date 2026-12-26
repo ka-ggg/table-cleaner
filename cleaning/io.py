@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 import zipfile
+from datetime import date, datetime
 from io import BytesIO, StringIO
 from typing import Any
 
@@ -255,6 +256,41 @@ def _estimate_csv_shape(
     return max(total - header_row, 0), cols
 
 
+def _csv_extra_fields(
+    text: str, delimiter: str, header_row: int, deadline: Deadline | None = None
+) -> tuple[int, int, int] | None:
+    """找第一条「字段数比表头多」的数据行，返回（第几条数据, 字段数, 表头列数）。
+
+    pandas 默认会把多字段的首列当索引、静默丢掉多出来的列（或错位），
+    也可能把首列数据吃掉；这类参差 CSV 在进入 pandas 之前就要给中文报错。
+    表头行之前的行（header_row > 1 时的标题行）不参与比较；比表头少字段的行
+    是合法的（缺的格子按空值处理），不报错。字段数上限已经由
+    ``_csv_fields_exceed`` 保证，这里每个记录最多 max_cols 个字段。
+    """
+    reader = csv.reader(StringIO(text), delimiter=delimiter)
+    try:
+        header: list[str] | None = None
+        for index in range(header_row):
+            record = next(reader)
+            if index == header_row - 1:
+                header = record
+        if header is None:
+            return None
+        header_cols = max(len(header), 1)
+        data_row = 0
+        for index, record in enumerate(reader, 1):
+            if deadline is not None and index % 20000 == 0:
+                deadline.check("预检 CSV 字段数")
+            if not record:  # 空行会被 pandas 跳过，不算数据行
+                continue
+            data_row += 1
+            if len(record) > header_cols:
+                return data_row, len(record), header_cols
+    except (StopIteration, csv.Error):
+        return None  # 空文件 / 引号坏掉的文件交给 read_csv 报错
+    return None
+
+
 def _utf8_size(text: str, chunk: int = 1 << 20) -> int:
     """分段统计 UTF-8 字节数：避免为 10MB 级 GBK 放大文本再生成一份完整 UTF-8 bytes 峰值。"""
     if len(text) <= chunk:
@@ -308,6 +344,16 @@ def _read_csv(
     estimate = _estimate_csv_shape(data, encoding, delimiter, header_row, limits, deadline, text=text)
     if estimate is not None:
         check_shape_limits(*estimate, "文件", limits=limits)
+    ragged = _csv_extra_fields(text, delimiter, header_row, deadline)
+    if ragged is not None:
+        data_row, field_count, header_cols = ragged
+        raise TableError(
+            f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。"
+            "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
+            "如果本来就该多一列，请先补上表头再上传。",
+            code="csv_ragged_rows",
+            params={"row": data_row, "cols": field_count, "header_cols": header_cols},
+        )
     deadline.check("读取 CSV")
     if encoding == "gb18030":
         notices.append(
@@ -329,6 +375,8 @@ def _read_csv(
             keep_default_na=False,  # "NA"、"null" 这类文字不当缺失值
             header=header_row - 1,
             encoding=encoding,
+            # 首列永远是数据列；配合上面的参差预检，绝不让 pandas 把首列偷当成索引。
+            index_col=False,
         )
     except pd.errors.EmptyDataError:
         if header_row > 1:
@@ -574,6 +622,31 @@ def _normalize_headers(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return out, [item.message for item in notices]
 
 
+def _header_text(column: object) -> str:
+    """把表头单元格统一成字符串：数字/日期表头也要变成用户能手写和应用列名。
+
+    Excel 的数字表头会读成 int，日期表头会读成 datetime/Timestamp；直接 str()
+    在数字上没问题，但日期会变成「2024-05-01 00:00:00」。整日的日期统一成
+    YYYY-MM-DD，和 CSV 里常见的日期表头保持一致；空值给空串，交给后面命名「列N」。
+    """
+    if column is None:
+        return ""
+    try:
+        if bool(pd.isna(column)):
+            return ""
+    except (TypeError, ValueError):
+        pass  # 非标量（极少见）交给 str()
+    if isinstance(column, datetime):
+        if column.tzinfo is None and column.hour == 0 and column.minute == 0 and column.second == 0:
+            return column.strftime("%Y-%m-%d")
+        if column.tzinfo is None:
+            return column.strftime("%Y-%m-%d %H:%M:%S")
+        return column.isoformat()
+    if isinstance(column, date):
+        return column.isoformat()
+    return str(column)
+
+
 def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[Notice]]:
     """同 ``_normalize_headers``，但返回带稳定 code/params 的 ``Notice`` 列表。"""
     notices: list[Notice] = []
@@ -583,7 +656,7 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
     trimmed: list[dict[str, str]] = []
     duplicated = False
     for position, column in enumerate(df.columns, 1):
-        raw = str(column)
+        raw = _header_text(column)
         text = raw.strip()
         auto = not text or _UNNAMED_RE.fullmatch(text)
         if auto:
@@ -599,7 +672,9 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
             duplicated = True
         seen.add(text)
         columns.append(text)
-    renamed_pairs = [{"from": str(old), "to": new} for old, new in zip(df.columns, columns) if str(old) != new]
+    renamed_pairs = [
+        {"from": _header_text(old), "to": new} for old, new in zip(df.columns, columns) if _header_text(old) != new
+    ]
     if auto_named:
         notices.append(
             Notice(
@@ -627,7 +702,9 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
                 {"renamed": renamed_pairs},
             )
         )
-    if columns == [str(column) for column in df.columns]:
+    # 必须和真实列标签比：原来拿 str(column) 和自己比，数字/日期表头会被判「没变化」
+    # 而原样返回，后续按字符串列名操作就静默失效（XLSX 数字/日期表头缺口）。
+    if columns == list(df.columns):
         return df, notices
     out = df.copy()
     out.columns = columns
