@@ -3,6 +3,30 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本号规则：修 bug 升末位（2.0.0 → 2.0.1），加功能升中位，不兼容改动升首位。
 
+## [Unreleased] — v2.5.1 止血（S0a）
+
+### 修复
+
+- **CI**：`tests/test_dify_plugin.py` 的依赖断言同步到 `dify_plugin>=0.11.2,<0.12` 与
+  `openpyxl>=3.1.5,<4`（原断言过期导致 Python 3.12 唯一失败）。
+- **公网 demo 资源面（backlog P0-2/P0-3）**：侧栏五项上限加硬顶（上传 20 MB、行 1,000,000、
+  列 2,000、单元格 4,000,000、XLSX 解压 400 MB），超时侧栏下限 1 秒、上限 300 秒
+  （部署默认 0 不限时除外）；`.streamlit/config.toml` 设 `server.maxUploadSize = 20`；
+  批量一次最多 20 项、总大小 30 MB，校验发生在 `getvalue()` 拷贝前。部署环境变量默认值
+  高于硬顶时以部署默认值为上限。
+- **P1 静默数据错位四件**：
+  - CSV 首行多字段不再被当成索引吞列：解析前按表头列数检查数据行字段数，
+    `a,b\n1,2,3` 给中文 `csv_ragged_rows` 报错；`read_csv` 显式 `index_col=False`。
+  - 转日期只认带完整年月日的文本：`-5`、`00123`、`13:00` 不再被静默解释成公元前 5 年、
+    公元 123 年或今天，保留原文并计入未转换提示。
+  - 批量结果签名加入每个文件内容的 sha256，同名同大小换文件会让旧 ZIP 失效。
+  - XLSX 数字/日期表头强制转成字符串（整日日期统一为 `YYYY-MM-DD`），并可被后续按列名
+    的规则正常命中。
+- **PR #28 salvage**：落地页之外的完成态导流卡（`app.py`）与 `ANALYTICS.md`（按 GoatCounter
+  已启用现状更新）承接；`docs/index.html` 保留现行落地页与 GoatCounter 配置。
+- **文档**：README 同步侧栏硬顶、批量总量、`maxUploadSize` 与转日期识别范围；测试数等
+  易漂移数字改为以实跑为准。
+
 ## [Unreleased] — M1 Dify 插件
 
 ### 新增
