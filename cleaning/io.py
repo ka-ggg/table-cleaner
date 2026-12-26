@@ -208,8 +208,15 @@ def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
     return False
 
 
-def _iter_csv_record_field_counts(text: str, delimiter: str):
+# CSV 流式扫描按字符数检查超时的间隔（单条超长记录也不会让 deadline 失效）
+_CSV_DEADLINE_CHARS = 1 << 20
+
+
+def _iter_csv_record_field_counts(text: str, delimiter: str, deadline: Deadline | None = None):
     """逐条产出 CSV 记录的字段数：不物化字段，不受 ``csv.field_size_limit`` 限制。
+
+    每扫描 ``_CSV_DEADLINE_CHARS`` 个字符调用一次 ``deadline.check``，所以即使文件
+    只有一条超长记录（没有换行）也能在侧栏设定超时后中断，而不是整条记录扫完才查。
 
     语义对齐 stdlib ``csv.reader`` 的默认方言（doublequote、引号只在字段起始生效），
     并像 pandas ``skip_blank_lines=True`` 一样**只把空格/Tab 行当作空白行**跳过
@@ -224,7 +231,11 @@ def _iter_csv_record_field_counts(text: str, delimiter: str):
     record_has_content = False
     index = 0
     length = len(text)
+    next_deadline_check = _CSV_DEADLINE_CHARS
     while index < length:
+        if deadline is not None and index >= next_deadline_check:
+            deadline.check("预检 CSV 行列数")
+            next_deadline_check = index + _CSV_DEADLINE_CHARS
         char = text[index]
         if quoted:
             if char == '"':
@@ -289,7 +300,7 @@ def _scan_csv_shape(
     data_row = 0
     ragged: tuple[int, int, int] | None = None
     stop_after = limits.max_rows + header_row
-    for index, fields in enumerate(_iter_csv_record_field_counts(text, delimiter), 1):
+    for index, fields in enumerate(_iter_csv_record_field_counts(text, delimiter, deadline), 1):
         if deadline is not None and index % 20000 == 0:
             deadline.check("预检 CSV 行列数")
         total += 1

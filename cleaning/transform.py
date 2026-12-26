@@ -571,6 +571,23 @@ def _add_computed_column_detailed(
             )
         )
         return df
+    except Exception:
+        # 复数（如 (-1)**0.5）、对象类型等会在收尾/整数化时抛原生 TypeError；
+        # 不能让页面裸崩英文堆栈，统一转成中文说明并跳过这一列。
+        notices.append(
+            Notice(
+                "computed_failed",
+                f"计算列「{name}」没有生成：表达式「{expr}」的结果不是可用的数值"
+                "（可能是文本、复数或无法计算）；请确认参与计算的列都是数字。",
+                {
+                    "name": name,
+                    "expression": expr,
+                    "error_code": "computed_evaluation_error",
+                    "error_params": {},
+                },
+            )
+        )
+        return df
 
 
 # ---------------------------------------------------------------- 一起应用
@@ -810,10 +827,11 @@ def clean_table(
     transformed, transform_notices = _apply_transforms_detailed(report.df, options.columns, deadline)
     if deadline is not None:
         deadline.check("列变换")
+    all_notices = tuple(report.notice_items) + tuple(transform_notices)
     return CleanReport(
         transformed,
         report.steps,
         report.removed,
-        tuple(item.message for item in transform_notices),
-        tuple(report.notice_items) + tuple(transform_notices),
+        tuple(item.message for item in all_notices),
+        all_notices,
     )

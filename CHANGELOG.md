@@ -3,6 +3,32 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本号规则：修 bug 升末位（2.0.0 → 2.0.1），加功能升中位，不兼容改动升首位。
 
+## [Unreleased] — v2.5.1 S0b 安全债 + 隐私口径
+
+### 新增 / 文档
+
+- **隐私口径明确化（v3 局限 1）**：落地页、README、app 上传区一致写明在线 demo 运行在 **Streamlit Community Cloud**，
+  数据经云端、纯内存不落盘；demo 定位试用，机密/敏感数据请本地运行；README 新增「本地运行」步骤；
+  落地页加冷启动提示。`scripts/check_landing.py` 同步校验并修正过期 GoatCounter 断言（保持已启用配置不动）。
+- **托管形态评估**：新增 `docs/HOSTING_ASSESSMENT.md`（Streamlit Cloud / 自建 VPS / 静态+本地优先 / WASM 比较与结论）。
+- **S0b 分诊与去向**：新增 `docs/S0B_DISPOSITION.md`，逐条记录 backlog P1、Muse 复审 P2×7、全角公式矩阵通道与待核查清单去向。
+- README 顶部测试数与徽章改为实测口径，补日期封闭白名单与模板救援说明。
+
+### 修复
+
+- **行规则缺失列说明进入 `notes`**：去重/删空指定不存在列不再只在 `notice_items` 里；`clean_table` 的 `notes`
+  汇总行规则与列变换全部说明，app 未生效规则提示补去重/删空缺列。
+- **批量保留读取警告**：`BatchItem.notes` 合并 `loaded.notes`（GBK/分隔符/表头行等不再丢弃）。
+- **计算列收尾原生异常**：复数（如 `(-1)**0.5`）或对象结果统一转中文「没有生成」说明并跳过该列，不再裸抛 TypeError。
+- **模板深嵌套 JSON**：`RecursionError` 转中文 `template_too_deep`。
+- **Markdown 注入**：app 对动态列名/模板名/数据值/说明做 Markdown 转义，列名里的 `![x](...)` 不再渲染成图片/链接。
+- **导出超时**：超时后不再提供未完成的下载文件（与 README 一致），提示拆小/调大超时重试。
+- **删列样例泄漏（P1-8）**：新增 `cleaning.removed_sample_frame`，UI 被删样例只保留最终存活列并显示最终列名；
+  底层 `CleanReport.removed` 保持原样兼容金标/API。
+- **Muse 复审 P2**：批量签名按 `id(data)` 去重哈希；批量总量不再计入未使用的主文件；CSV 流式扫描每 1 MiB 检查
+  超时；env 上传上限高于 20MB 时侧栏提示同步 `maxUploadSize`；补 XLSX 数字/字符串同名表头碰撞测试与
+  `tests/test_v251_s0b.py`（不依赖 Streamlit 的核心回归）。
+
 ## [Unreleased] — v2.5.1 止血（S0a）
 
 ### 修复

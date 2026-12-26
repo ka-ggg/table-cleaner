@@ -173,6 +173,12 @@ def _parse_document(data: bytes | str) -> dict[str, Any]:
             f"模板文件不是有效的 JSON（第 {exc.lineno} 行第 {exc.colno} 列附近）；"
             "请重新下载模板，或用文本编辑器检查逗号和引号。"
         ) from None
+    except RecursionError:
+        # 几万层嵌套的 JSON 会让 json 解析递归爆栈；统一转中文错误（backlog P1-10）
+        raise TableError(
+            "模板 JSON 嵌套层级太深，无法解析；请用本工具导出的模板，或删掉多余的嵌套。",
+            code="template_too_deep",
+        ) from None
     if not isinstance(document, dict):
         raise TableError("模板文件里应是一个 JSON 对象，请用本工具导出的模板。")
     return document

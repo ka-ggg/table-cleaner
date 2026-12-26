@@ -128,6 +128,7 @@ from .service import (
     clean_bytes,
     inspect_bytes,
     options_from_rules,
+    removed_sample_frame,
     render_report,
 )
 from .templates import (
@@ -264,6 +265,7 @@ __all__ = [
     "InspectResult",
     "clean_bytes",
     "inspect_bytes",
+    "removed_sample_frame",
     "options_from_rules",
     "render_report",
     # 模板

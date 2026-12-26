@@ -344,7 +344,13 @@ def clean_report(
         progress(len(out), len(out))
 
     removed = pd.concat(samples) if samples else df.head(0).assign(删除原因="")
-    return CleanReport(out.reset_index(drop=True), steps, removed, notice_items=tuple(notice_items))
+    return CleanReport(
+        out.reset_index(drop=True),
+        steps,
+        removed,
+        tuple(item.message for item in notice_items),
+        notice_items=tuple(notice_items),
+    )
 
 
 # ---------------------------------------------------------------- 公式判断

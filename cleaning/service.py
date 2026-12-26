@@ -355,6 +355,21 @@ def _render_inspect_report(result: InspectResult) -> str:
     return "\n".join(lines) + "\n"
 
 
+def removed_sample_frame(removed: pd.DataFrame, columns: Iterable[object], ops: ColumnOps) -> pd.DataFrame:
+    """给界面/报告用的被删样例：按列血缘只保留最终存活的列，并改成最终列名。
+
+    已删列的身份与值一律不带出（公开 API 的 removed_sample 已走同一套血缘规则）；
+    这里保留 DataFrame 形态供 Streamlit 等直接渲染，避免把已删列原值显示在页面。
+    """
+    surviving = _surviving_columns(columns, ops)
+    if removed.empty:
+        return removed.copy()
+    keep = [col for col in removed.columns if str(col) == "删除原因" or str(col) in surviving]
+    frame = removed.loc[:, keep].copy()
+    frame.columns = [str(col) if str(col) == "删除原因" else surviving[str(col)] for col in keep]
+    return frame
+
+
 def render_report(result: CleanResult | InspectResult) -> str:
     """把清洗/检查结果渲染成中文报告文本。"""
     if isinstance(result, CleanResult):
