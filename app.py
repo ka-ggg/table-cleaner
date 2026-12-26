@@ -131,9 +131,9 @@ _REPORT_RENAME_MISSING = re.compile(r"^要重命名的列「(.+?)」不存在，
 _REPORT_RENAME_COLLISION = re.compile(r"^列名「(.+?)」已经存在，没有把「(.+?)」改成它。$")
 _COMPUTED_UNUSABLE = ("没有生成", "和已有列重名，已跳过")
 # Markdown 转义：列名/模板名/数据值可能含 ![x](...) 或 HTML，直接拼进 st.markdown/caption
-# 会被当成图片/链接渲染（追踪像素面）。只转义会构造链接/图片/HTML/强调的字符，
-# 不转义 - . 等常见字符，避免破坏正常文件名与数字的展示。
-_MD_ESCAPE_RE = re.compile(r"([\\`*_\[\]()<>!])")
+# 会被当成图片/链接/HTML 渲染；裸 URL 也会被 GFM autolink 变成可点击链接（追踪面）。
+# 转义 . : / 以打断 URL 自动链接（CommonMark 反斜杠转义渲染结果仍是原字符）。
+_MD_ESCAPE_RE = re.compile(r"([\\`*_\[\]()<>!.\:/])")
 
 
 def _md(value: object) -> str:
@@ -638,7 +638,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
                 )
                 if chosen != current:
                     try:
-                        with st.spinner(f"正在读取工作表「{chosen}」…"):
+                        with st.spinner(f"正在读取工作表「{_md(chosen)}」…"):
                             loaded = _parse_upload(
                                 name,
                                 digest,

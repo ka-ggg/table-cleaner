@@ -598,3 +598,13 @@ def test_env_upload_cap_above_hard_cap_warns_max_upload_size(monkeypatch: pytest
     assert widget.max == 50
     captions = [str(caption.value) for caption in at.caption]
     assert any("maxUploadSize" in text for text in captions), captions
+
+
+def test_bare_url_in_column_name_is_not_left_as_gfm_autolink(app) -> None:
+    at = app()
+    at.get("file_uploader")[0].upload("URL列名.csv", _csv("www.evil.example,金额\nA1,10\n"), "text/csv").run()
+    assert not list(at.exception)
+    rendered = [str(caption.value) for caption in at.caption]
+    rendered += [str(markdown.value) for markdown in at.markdown]
+    assert not any("www.evil.example" in text for text in rendered), rendered
+    assert any("www\\.evil\\.example" in text for text in rendered), rendered

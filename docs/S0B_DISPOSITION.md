@@ -60,3 +60,11 @@ Muse PR #30 复审（2026-12-26 13:12Z）P2×7。原则：静默数据/资源类
 - 批量聚合导出内存（20 项 × 单文件 50MB 预算理论上限）未设总量；靠部署内存上限兜底，候选6 一起处理。
 - 模板深嵌套已改为中文 `TableError`，但未限制任意 JSON 总节点数（1MB 文件上限 + 规则 schema 校验兜底）。
 - Excel/WPS 全角公式行为、iOS/微信真机、Dify 远程运行时未在本机验证。
+
+## 6. Prism S0b 复核（L1/L2/L4/L6）修复
+
+- 复核账本见 `review/rounds/r3-20261227-s0b/` 与 `review/ledger/findings.jsonl` F13–F21（9 个唯一 P2，全部 fixed）。
+- 修复要点：CSV 宽度预扫 `_csv_fields_exceed` 同样按 1 MiB 检查 deadline；Markdown 转义补齐 `. : /` 阻断 GFM
+  autolink；XLSX 工作表 spinner 文本也转义；行规则说明并入 `notes` 后报告标题改「## 处理提示」并更新 API 契约；
+  日期白名单要求同一分隔符（`2024-05/01` 拒绝）；Polars 引擎共用缺失列说明；空 `removed_sample_frame` 也执行
+  血缘过滤；README/USER_GUIDE 在线 Demo 口径与微工具清单修正。新增/扩展回归后本地全量 910 passed。

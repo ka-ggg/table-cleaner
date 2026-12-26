@@ -28,6 +28,10 @@
 - **Muse 复审 P2**：批量签名按 `id(data)` 去重哈希；批量总量不再计入未使用的主文件；CSV 流式扫描每 1 MiB 检查
   超时；env 上传上限高于 20MB 时侧栏提示同步 `maxUploadSize`；补 XLSX 数字/字符串同名表头碰撞测试与
   `tests/test_v251_s0b.py`（不依赖 Streamlit 的核心回归）。
+- **Prism S0b 复核 P2×9（L1/L2/L4/L6）**：CSV 宽度预扫也检查 deadline；Markdown 转义补 `. : /`
+  阻断 GFM autolink；工作表 spinner 转义；报告标题改「## 处理提示」并更新 API 契约；日期白名单
+  要求同一分隔符（拒绝 `2024-05/01`）；Polars 引擎补齐缺失列说明；空被删样例也按血缘过滤；
+  README/USER_GUIDE 在线 Demo 与微工具清单口径统一。
 
 ## [Unreleased] — v2.5.1 止血（S0a）
 

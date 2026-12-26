@@ -13,7 +13,7 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 <img src="docs/images/hero.png" width="100%" alt="从混乱到整洁"/>
 
 ![version](https://img.shields.io/badge/v2.5.0-111111?style=flat-square)
-![tests](https://img.shields.io/badge/902%20tests-111111?style=flat-square)
+![tests](https://img.shields.io/badge/910%20tests-111111?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy%200%20errors-111111?style=flat-square)
 ![license](https://img.shields.io/badge/MIT-111111?style=flat-square)
 
@@ -37,7 +37,7 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 
 | | |
 |---|---|
-| 自动化测试 | **902** 项（3.12 实测，含界面与 Dify 适配层） |
+| 自动化测试 | **910** 项（3.12 实测，含界面与 Dify 适配层） |
 | 类型检查 | mypy **0** 错误，CI 硬门禁 |
 | 安全审计 | pip-audit 命中 **42 → 0** |
 | 交互性能 | 50,000 行表格，热交互约 **0.2** 秒 |
@@ -118,7 +118,7 @@ flowchart LR
   W0 为选择器加固、未新增用例），累计 **670** 项；本批另加 4 项发布验收，合计 **674** 项、0 skipped（v2.5.0 发布时口径；当前实测数见顶部「数字」）。
 
 本 PR 不打 tag、不发布：v2.5.0 的 tag 与正式发布由人工在评审通过并合并后另行确认。
-在线 Demo、手机真机人工验收与 P2 只读计划预览仍不在本版交付范围内。
+（v2.5.0 发布时）在线 Demo、手机真机人工验收与 P2 只读计划预览不在交付范围内；在线 Demo 已在发布后上线，见顶部「在线试用」。
 
 ## v2.4.0 的改动（历史基线）
 
@@ -169,7 +169,7 @@ flowchart LR
 - **测试补强**：新增 CLI（四子命令 + 坏文件退出码 + 中文提示）、API（三件事 + 错误路径）、
   limits 配置对象、template_version 兼容、benchmark 冒烟、公共 API 边界测试，总数 306，全过。
 
-未提供在线 Demo、真机验收未执行、mypy 仍有 4 条存量错误等，见 `CHANGELOG.md` 的
+（v2.3.0 时）在线 Demo 尚未上线、真机验收未执行、mypy 仍有 4 条存量错误等，见 `CHANGELOG.md` 的
 「已知限制与未完成项」，不写成已完成。
 
 ## v2.0.1 的改动（行为基线：只修 bug，不加功能）
@@ -1250,3 +1250,4 @@ XLSX 编号文本/数字开关（v2.0.0）、分块清洗与硬超时（v2.0.0�
 - [表格拆分/合并](https://ka-ggg.github.io/table-split-merge/)
 - [证件照换底色](https://ka-ggg.github.io/id-photo-bg/)
 - [图片压缩/格式转换](https://ka-ggg.github.io/image-compress/)
+- [图片批量加水印](https://ka-ggg.github.io/image-watermark/)

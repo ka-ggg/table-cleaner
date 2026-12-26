@@ -33,7 +33,7 @@ class CleanResult:
     rows_before: int
     rows_after: int
     steps: dict[str, int]  # 每一步删掉多少行
-    notes: tuple[str, ...]  # 列变换说明
+    notes: tuple[str, ...]  # 清洗说明（行规则 + 列变换）
     load_notes: tuple[str, ...]  # 读取阶段的非阻断说明
     sheet_name: str | None = None
     step_items: tuple[tuple[str, int], ...] = ()  # 稳定 step key + 删行数（按执行顺序）
@@ -314,7 +314,7 @@ def _render_clean_report(result: CleanResult) -> str:
         lines.extend(["", "## 读取提示"])
         lines.extend(f"- {note}" for note in result.load_notes)
     if result.notes:
-        lines.extend(["", "## 列变换提示"])
+        lines.extend(["", "## 处理提示"])
         lines.extend(f"- {note}" for note in result.notes)
     return "\n".join(lines) + "\n"
 
@@ -362,8 +362,6 @@ def removed_sample_frame(removed: pd.DataFrame, columns: Iterable[object], ops: 
     这里保留 DataFrame 形态供 Streamlit 等直接渲染，避免把已删列原值显示在页面。
     """
     surviving = _surviving_columns(columns, ops)
-    if removed.empty:
-        return removed.copy()
     keep = [col for col in removed.columns if str(col) == "删除原因" or str(col) in surviving]
     frame = removed.loc[:, keep].copy()
     frame.columns = [str(col) if str(col) == "删除原因" else surviving[str(col)] for col in keep]

@@ -166,7 +166,7 @@ def _detect_delimiter(text: str) -> str:
     return delimiter if len(header) > 1 else ","
 
 
-def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
+def _csv_fields_exceed(text: str, delimiter: str, max_cols: int, deadline: Deadline | None = None) -> bool:
     """流式数字段，语义对齐 stdlib csv.reader（doublequote、引号只在字段起始生效）。
 
     - 引号仅在字段起始位置开启 quoted 字段；字段中间的杂散引号按字面字符处理；
@@ -179,7 +179,11 @@ def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
     field_start = True
     index = 0
     length = len(text)
+    next_deadline_check = _CSV_DEADLINE_CHARS
     while index < length:
+        if deadline is not None and index >= next_deadline_check:
+            deadline.check("预检 CSV 行列数")
+            next_deadline_check = index + _CSV_DEADLINE_CHARS
         char = text[index]
         if quoted:
             if char == '"':
@@ -292,7 +296,7 @@ def _scan_csv_shape(
     """
     if text is None:
         text = data.decode(encoding, errors="ignore")
-    if _csv_fields_exceed(text, delimiter, limits.max_cols):
+    if _csv_fields_exceed(text, delimiter, limits.max_cols, deadline):
         return 0, limits.max_cols + 1, None  # 宽行早停：不创建字段列表，也不进入 pandas
     total = 0
     max_cols = 1

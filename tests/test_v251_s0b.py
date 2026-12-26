@@ -56,6 +56,13 @@ def test_missing_dedupe_and_drop_columns_reach_report_notes() -> None:
     codes = [item.code for item in report.notice_items]
     assert "column_missing_dedupe" in codes and "column_missing_drop_missing" in codes
 
+    result = cleaning.clean_bytes(
+        "x.csv", b"a\nx\nx\n", CleanOptions(dedupe_on=("missing_dedupe",))
+    )
+    assert any("missing_dedupe" in note for note in result.notes)
+    assert "## 处理提示" in result.report_text
+    assert "## 列变换提示" not in result.report_text
+
 
 def test_csv_scanner_checks_deadline_by_characters(monkeypatch: pytest.MonkeyPatch) -> None:
     """单条超长记录（没有换行）也必须周期性检查超时（Muse P2-3）。"""
@@ -126,11 +133,13 @@ def test_readme_current_counts_match_reality_and_no_stale_claims() -> None:
     top = readme[:2500]
     assert "674" not in top, "README 顶部仍写旧测试总数 674"
     assert "数据经 Streamlit 云端" in readme or "Streamlit Community Cloud" in readme
-    # 在线 demo 与「未提供在线 Demo」不能并存（含加粗/旧限制表写法）
-    assert "未提供**在线 Demo" not in readme
+    # 在线 demo 与「未提供在线 Demo」不能并存（含加粗/旧限制表写法/历史章节纯文本）
+    assert "未提供在线 Demo" not in readme
+    assert "在线 Demo、手机真机人工验收与 P2 只读计划预览仍不在本版交付范围内" not in readme
     assert "没有可用的托管环境" not in readme
+    assert "图片批量加水印" in readme
     assert "Streamlit Community Cloud" in readme
-    assert "902" in top
+    assert "910" in top
 
 
 def test_removed_sample_frame_hides_dropped_columns_and_maps_renamed() -> None:
@@ -169,3 +178,57 @@ def test_computed_columns_respect_cell_limit_incrementally(monkeypatch: pytest.M
             ),
         )
     assert excinfo.value.code == "limit_cells"
+
+
+def test_csv_fields_exceed_checks_deadline_by_characters(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Muse P2-3 / L6-1：宽行预检第一遍也不能整段无超时检查。"""
+    monkeypatch.setattr(cleaning_io, "_CSV_DEADLINE_CHARS", 8)
+    calls: list[str] = []
+
+    class StopDeadline:
+        def check(self, what: str = "处理") -> None:
+            calls.append(what)
+            if len(calls) >= 2:
+                raise TableError("预检超时（测试注入）", code="timeout")
+
+    with pytest.raises(TableError) as excinfo:
+        cleaning_io._csv_fields_exceed("a" * 100, ",", 10, StopDeadline())
+    assert excinfo.value.code == "timeout"
+    assert len(calls) >= 2
+
+
+def test_removed_sample_frame_empty_also_drops_deleted_columns() -> None:
+    df = pd.DataFrame({"secret": ["s"], "金额": [1]})
+    options = CleanOptions(columns=ColumnOps(drop=("secret",), rename=(("金额", "总金额"),)))
+    report = cleaning.clean_table(df, options, sample=5)
+    assert report.removed.empty and list(report.removed.columns) == ["secret", "金额", "删除原因"]
+    frame = cleaning.removed_sample_frame(report.removed, df.columns, options.columns)
+    assert list(frame.columns) == ["总金额", "删除原因"]
+    assert frame.empty
+
+
+def test_polars_engine_missing_row_rule_columns_keep_notices() -> None:
+    pytest.importorskip("polars")
+    df = pd.DataFrame({"a": [1, 1, 2]})
+    options = CleanOptions(dedupe_on=("missing",), drop_missing_in=("missing2",))
+    pandas_report = cleaning.clean_table(df, options)
+    polars_report = cleaning.clean_table(df, options, engine="polars")
+    assert polars_report.notes == pandas_report.notes
+    assert [item.code for item in polars_report.notice_items] == [item.code for item in pandas_report.notice_items]
+    assert "missing" in "；".join(polars_report.notes) and "missing2" in "；".join(polars_report.notes)
+
+
+@pytest.mark.parametrize("text", ["2024-05/01", "2024.05-01", "2024/05.01"])
+def test_date_whitelist_rejects_mixed_separators(text: str) -> None:
+    converted, failed = cleaning.convert_to_date(pd.Series([text]))
+    assert failed == 1
+    assert converted.tolist() == [text]
+
+
+def test_current_user_docs_do_not_claim_demo_is_unavailable() -> None:
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    guide = (PROJECT_ROOT / "USER_GUIDE.md").read_text(encoding="utf-8")
+    for label, text in (("README", readme), ("USER_GUIDE", guide)):
+        assert "在线 Demo 本版未提供" not in text, label
+        assert "未提供在线 Demo" not in text, label
+    assert "Streamlit Community Cloud" in guide

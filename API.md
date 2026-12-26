@@ -32,7 +32,7 @@
   不把英文堆栈抛给用户。`TableError` 新增可选 `code` 与 `params`（稳定错误码与参数，供英文适配层
   渲染，不解析中文原文）；旧构造方式 `TableError("中文消息")` 保持可用（`code="error"`）。
 - **结构化说明**：`Notice` 提供稳定 `code`、原中文 `message` 与英文渲染参数 `params`；`notes` /
-  `load_notes` 与中文报告保持原样，新增的 `notice_items` / `load_notice_items` 与之一一对应。
+  `load_notes` 与中文报告内容一致，`notice_items` / `load_notice_items` 与之一一对应（含行规则缺失列等全部说明）。
 - **版本**：`cleaning.__version__` 为包版本；模板格式版本单独用 `template_version` 表示。
 
 ## 2. 版本与上限
@@ -66,10 +66,11 @@
 | 名字 | 用途 |
 | --- | --- |
 | `MISSING_RULE` / `DUPLICATE_RULE` / `SPACE_ISSUE` / `FORMULA_ISSUE` | 判定口径唯一文案 |
-| `CleanReport(df, steps, removed, notes)` | 清洗结果：数据、每步删行数、被删样例、说明；保持旧 4 元组解包兼容，`notice_items` 为附加属性，`step_items` 为属性 |
+| `CleanReport(df, steps, removed, notes)` | 清洗结果：数据、每步删行数、被删样例、说明（`notes` 汇总行规则与列变换的全部说明；`notice_items` 为结构化列表，与 `notes` 一一对应；`step_items` 为属性）；保持旧 4 元组解包兼容 |
 | `find_missing(df)` / `missing_mask(df)` / `find_suspicious(df)` / `summarize(df)` | 检查空值、可疑格式、前后统计 |
 | `clean_data(df, ...)` | 只按行规则清洗，返回 DataFrame |
 | `clean_report(df, ...)` / `clean_table(df, options, ..., engine="pandas")` | 行清洗 + 列变换；`clean_table` 是入口层推荐用法。`engine` 是 v2.4.0 内部预览：默认 `pandas`，可选 `polars`；CLI/API/UI 不传 |
+| `removed_sample_frame(removed, columns, ops)` | 给界面展示的被删样例：按列血缘只保留最终存活的列并改成最终列名，已删列的值不会带出（公开 API 的 `CleanResult.removed_sample` 走同一套血缘） |
 | `make_sample_df()` | 虚构样例数据 |
 | `CleanOptions` / `ColumnOps` | 唯一规则载体；默认空 = 不做任何清洗/列变换 |
 | `apply_transforms(df, ops)` | 按「删列 → 转换 → 重命名 → 计算列 → 列顺序」应用列变换 |
@@ -130,7 +131,7 @@
 
 ### 8.2 错误 code 与安全边界（v2.5.0+）
 
-- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`duplicate_sheet_names` / `limit_sheets`（重名工作表/工作表数上限）、`xlsx_aux_too_large`（sharedStrings/workbook/styles 元素/文本/字节预算）、`limit_decoded_bytes`（CSV 解码后 UTF-8 文本超上传上限）、`xlsx_illegal_character`（XLSX 导出遇到不可打印控制字符）、`invalid_column_ref` / `duplicate_cell_ref`（>3 字母列引用、同坐标/同行重复）、`computed_result_too_large`（计算列结果 >100 位）、`timeout`（总超时，含检查末端与导出）等；CSV 预检逐记录统计最大列数（宽行早停）；清理后按最终行列再次校验列数/单元格上限；导出预算按所有列实际字符串化 UTF-8 字节计，并支持重复列名。
+- `TableError.code` 新增：`cell_too_large`（单格超过 `MAX_CELL_CHARS`，读取/导出均明确报错不截断）、`header_too_large`（表头/新列名超长）、`export_too_large`（导出总量超 `MAX_EXPORT_BYTES`）、`duplicate_rename_target` / `duplicate_columns`（重命名产生重复列名时拒绝，避免导出崩溃）、`no_columns_after_clean`（删光所有列时拒绝）、`limit_row_span`（稀疏行号跨度）、`limit_expanded_bytes`（共享字符串引用展开字节）、`duplicate_sheet_names` / `limit_sheets`（重名工作表/工作表数上限）、`xlsx_aux_too_large`（sharedStrings/workbook/styles 元素/文本/字节预算）、`limit_decoded_bytes`（CSV 解码后 UTF-8 文本超上传上限）、`xlsx_illegal_character`（XLSX 导出遇到不可打印控制字符）、`csv_ragged_rows`（CSV 某条数据字段数多于表头，中文报错不静默丢列）、`template_too_deep`（模板 JSON 嵌套过深）、`invalid_column_ref` / `duplicate_cell_ref`（>3 字母列引用、同坐标/同行重复）、`computed_result_too_large`（计算列结果 >100 位）、`timeout`（总超时，含检查末端与导出）等；CSV 预检逐记录统计最大列数（宽行早停）；清理后按最终行列再次校验列数/单元格上限；导出预算按所有列实际字符串化 UTF-8 字节计，并支持重复列名。
 - XLSX 预检覆盖无 `r` 属性单元格、稀疏行号跨度、单元格元素总数、单格长度与共享字符串引用展开字节；预检按选中表范围进行（自动选表优先有数据行的工作表，只有表头表仅作回退），未引用共享字符串/未选表的超长格不会拖死正常表。
 | `render_report(result)` | 把 `CleanResult` / `InspectResult` 渲染成终端/Markdown 可读文本 |
 | `options_from_rules(rules)` | 模板规则字典 → `CleanOptions` |
