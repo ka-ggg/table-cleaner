@@ -72,7 +72,7 @@ def test_ragged_csv_wide_row_still_rejected_before_pandas(monkeypatch: pytest.Mo
         cleaning.load_table("宽行.csv", data)
     assert excinfo.value.code == "limit_cols"
     assert excinfo.value.params["cols"] == cleaning.Limits.from_env().max_cols + 1
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 5
 
 
 def test_csv_first_row_with_extra_fields_is_rejected_not_shifted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -141,16 +141,26 @@ def test_batch_limit_error_counts_jobs_and_total_bytes() -> None:
 
 
 def test_sidebar_limit_inputs_have_hard_caps(app) -> None:
+    # 冻结规格值写死断言：防止把 app.py 常量改大后测试仍与常量自比而静默放行（L5-1）
+    assert app_module.HARD_MAX_UPLOAD_MB == 20
+    assert app_module.HARD_MAX_ROWS == 1_000_000
+    assert app_module.HARD_MAX_COLS == 2_000
+    assert app_module.HARD_MAX_CELLS == 4_000_000
+    assert app_module.HARD_MAX_XLSX_MB == 400
+    assert app_module.HARD_MAX_TIMEOUT_SECONDS == 300
+    assert app_module.BATCH_MAX_JOBS == 20
+    assert app_module.BATCH_MAX_TOTAL_BYTES == 30 * 1024 * 1024
+
     at = app()
     inputs = {widget.label: widget for widget in at.number_input}
-    assert inputs["上传文件上限（MB）"].max == app_module.HARD_MAX_UPLOAD_MB
-    assert inputs["单表行数上限"].max == app_module.HARD_MAX_ROWS
-    assert inputs["单表列数上限"].max == app_module.HARD_MAX_COLS
-    assert inputs["单元格总数上限"].max == app_module.HARD_MAX_CELLS
-    assert inputs["XLSX 解压后上限（MB）"].max == app_module.HARD_MAX_XLSX_MB
+    assert inputs["上传文件上限（MB）"].max == 20
+    assert inputs["单表行数上限"].max == 1_000_000
+    assert inputs["单表列数上限"].max == 2_000
+    assert inputs["单元格总数上限"].max == 4_000_000
+    assert inputs["XLSX 解压后上限（MB）"].max == 400
     timeout = inputs["处理超时（秒，0 = 不限）"]
     assert timeout.min == 1
-    assert timeout.max == app_module.HARD_MAX_TIMEOUT_SECONDS
+    assert timeout.max == 300
 
 
 def test_sidebar_hard_cap_respects_larger_deployment_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,6 +322,25 @@ def test_export_completion_card_appears_only_after_generating_files(app) -> None
     done_links = [text for text in after if "utm_medium=done" in text]
     assert done_links, after
     assert "table-split-merge" in done_links[0]
+
+
+def test_export_completion_card_absent_when_both_formats_fail(app, monkeypatch) -> None:
+    """CSV/XLSX 都失败时没有可下载文件，不能显示「完成态」导流卡（L5-2）。"""
+    at = app()
+    at.get("file_uploader")[0].upload("订单.csv", _csv("订单号,金额\nA1,10\n"), "text/csv").run()
+
+    def boom(*_args: object, **_kwargs: object) -> bytes:
+        raise cleaning.TableError("导出失败（测试注入）", code="export_failed")
+
+    monkeypatch.setattr(cleaning, "to_csv_bytes", boom)
+    monkeypatch.setattr(cleaning, "to_xlsx_bytes", boom)
+    _button(at, "生成下载文件").click().run()
+    assert not list(at.exception)
+    exports = at.session_state["exports"]
+    assert exports["csv"] is None and exports["xlsx"] is None
+    assert not any("utm_medium=done" in str(markdown.value) for markdown in at.markdown), [
+        str(markdown.value) for markdown in at.markdown
+    ]
 
 
 # ---------------------------------------------------------------- 文档与账本

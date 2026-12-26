@@ -171,7 +171,9 @@ def test_header_row_change_reparses_and_updates_checks(app, monkeypatch):
     calls = _counting(monkeypatch, cleaning, "load_table")
     at = app()
     at.get("file_uploader")[0].upload("报表.csv", TITLED_CSV, "text/csv").run()
-    assert {m.label: m.value for m in at.metric} == {"行数": "4", "列数": "1"}
+    # 表头行 = 1 时标题行与数据行列数不一致，v2.5.1 起中文报错，不再静默吞列
+    assert not at.metric
+    assert any("行列数不一致" in str(error.value) for error in at.error)
     assert calls["n"] == 1
 
     _by_label(at.number_input, "表头在第几行").set_value(2).run()
@@ -242,9 +244,11 @@ def _generate(at) -> None:
 def test_header_row_change_invalidates_downloads(app):
     at = app()
     at.get("file_uploader")[0].upload("报表.csv", TITLED_CSV, "text/csv").run()
+    _by_label(at.number_input, "表头在第几行").set_value(2).run()
     _generate(at)
 
-    _by_label(at.number_input, "表头在第几行").set_value(2).run()
+    # 改成另一个合法表头行（第 3 行）：旧导出必须失效
+    _by_label(at.number_input, "表头在第几行").set_value(3).run()
 
     assert "exports" not in at.session_state
     assert not _export_downloads(at)

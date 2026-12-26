@@ -350,7 +350,7 @@ def _read_csv(
         raise TableError(
             f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。"
             "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
-            "如果本来就该多一列，请先补上表头再上传。",
+            "如果本来就该多一列，请先补上表头再上传；如果文件开头有标题行，请把表头行改成真正的表头所在行。",
             code="csv_ragged_rows",
             params={"row": data_row, "cols": field_count, "header_cols": header_cols},
         )
