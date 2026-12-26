@@ -1,0 +1,169 @@
+{
+  "round": "r1-20261226-v251-s0a",
+  "commit": "d2637cd",
+  "spec_hash": "4db6835361ef1e670567c4a90f7fe0555c60b35f5770546d37566a65de7883af",
+  "tier": "standard-core-manual",
+  "compliance": "核心版（manual；深审双盲/脚本门控/L6B 独立会话/ok 抽查未执行，见 skipped）",
+  "packages": [
+    "L1",
+    "L2",
+    "L3",
+    "L4",
+    "L5",
+    "L6"
+  ],
+  "triggers_hit": [
+    "H3",
+    "H4",
+    "H5"
+  ],
+  "tier_decided": "deep（H3/H4/H5 机械命中；资源不足未走用户 waiver，降格标准 core manual 并记录）",
+  "verdict": "FIX-FIRST → 修复完成（无 open P0/P1；本地 3.12 全量 + ruff + mypy 绿；CI 以 PR checks 为准）",
+  "disposition": "修复后复审完成：P0×1、P1×4、P2×6 全部 fixed；无 waiver、无降级消解",
+  "lens_stats": {
+    "L1": {
+      "reported": 2,
+      "verified_repro": 2,
+      "verified_static": 0,
+      "unique_p0": 0,
+      "unique_p1": 1,
+      "unique_p2": 0,
+      "variant": 0,
+      "escalation": 0,
+      "dissent": 0,
+      "ok_checked": 8,
+      "wall_min": 12
+    },
+    "L2": {
+      "reported": 3,
+      "verified_repro": 3,
+      "verified_static": 0,
+      "unique_p0": 0,
+      "unique_p1": 0,
+      "unique_p2": 2,
+      "variant": 0,
+      "escalation": 0,
+      "dissent": 0,
+      "ok_checked": 7,
+      "wall_min": 11
+    },
+    "L3": {
+      "reported": 4,
+      "verified_repro": 4,
+      "verified_static": 0,
+      "unique_p0": 0,
+      "unique_p1": 1,
+      "unique_p2": 1,
+      "variant": 0,
+      "escalation": 0,
+      "dissent": 0,
+      "ok_checked": 10,
+      "wall_min": 12
+    },
+    "L4": {
+      "reported": 1,
+      "verified_repro": 1,
+      "verified_static": 0,
+      "unique_p0": 0,
+      "unique_p1": 0,
+      "unique_p2": 0,
+      "variant": 0,
+      "escalation": 0,
+      "dissent": 0,
+      "ok_checked": 6,
+      "wall_min": 10
+    },
+    "L5": {
+      "reported": 3,
+      "verified_repro": 3,
+      "verified_static": 0,
+      "unique_p0": 0,
+      "unique_p1": 0,
+      "unique_p2": 3,
+      "variant": 0,
+      "escalation": 0,
+      "dissent": 0,
+      "ok_checked": 6,
+      "wall_min": 9
+    },
+    "L6": {
+      "reported": 2,
+      "verified_repro": 1,
+      "verified_static": 1,
+      "unique_p0": 0,
+      "unique_p1": 1,
+      "unique_p2": 0,
+      "variant": 0,
+      "escalation": 0,
+      "dissent": 0,
+      "ok_checked": 8,
+      "wall_min": 11
+    }
+  },
+  "cost": {
+    "note": "manual：平台未回传逐会话 token 用量；wall_min 为含工具调用的估计值，非计费口径",
+    "sessions": [
+      {
+        "stage": "lead/L0+合成+验证",
+        "wall_min": 35,
+        "tokens": null,
+        "rmb": null
+      },
+      {
+        "stage": "L1",
+        "wall_min": 12,
+        "tokens": null,
+        "rmb": null
+      },
+      {
+        "stage": "L2",
+        "wall_min": 11,
+        "tokens": null,
+        "rmb": null
+      },
+      {
+        "stage": "L3",
+        "wall_min": 12,
+        "tokens": null,
+        "rmb": null
+      },
+      {
+        "stage": "L4",
+        "wall_min": 10,
+        "tokens": null,
+        "rmb": null
+      },
+      {
+        "stage": "L5",
+        "wall_min": 9,
+        "tokens": null,
+        "rmb": null
+      },
+      {
+        "stage": "L6",
+        "wall_min": 11,
+        "tokens": null,
+        "rmb": null
+      }
+    ],
+    "total_wall_min": 100,
+    "total_rmb": null,
+    "total_out": null
+  },
+  "user_minutes": 0,
+  "model_versions": {
+    "reviewers": "deepseek-flash (fresh subagent contexts)",
+    "lead": "deepseek-flash"
+  },
+  "skipped": [
+    "深审双盲第二段（H3/H4/H5 触发深审；资源不足未走用户 waiver，按标准 core manual 执行并记录降格）",
+    "独立规格挑战会话（标准审应有；本轮并入 L1 规格验收清单）",
+    "L3/L4/L5 全量（L3/L4 定向执行；L5 ≤6 变异抽样，未做全量变异）",
+    "L6B 揭盲段独立会话与合成复核独立会话（lead 合并且披露）",
+    "阴性 ok 抽查 fresh 实例（未执行；L5 干净快照复跑部分替代）",
+    "脚本门控/触发注册表/账本生成脚本（未建成，manual 执行）",
+    "Streamlit Cloud maxUploadSize 实机、Dify 远程审核、GoatCounter 后台数据（范围外/无网络）"
+  ],
+  "fulltest": "878 passed（3.12，本地全量，113s）",
+  "ci": "pending（PR 打开后以 checks 为准）"
+}

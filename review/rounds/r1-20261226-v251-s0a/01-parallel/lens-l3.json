@@ -1,0 +1,14 @@
+{
+  "lens": "L3",
+  "round": "r1-20261226-v251-s0a",
+  "tier": "standard-core-manual",
+  "criteria": "属性+变形（不变量与反例构造）",
+  "summary": "发现 1 P0（字段超长绕过）、2 P1（空行误拒/旧测试契约）、1 P2（float 表头）",
+  "raw_findings": [
+    "F1 (L3-1, P0)",
+    "F2 (L3-2, P1)",
+    "F3 (L3-3, P1)",
+    "F6 (L3-4, P2)"
+  ],
+  "note": "原始 lens 为 fresh subagent 独立上下文（互不可见）；此处为人工压缩归档，完整原始输出仅在会话记录，字段以 ledger/findings.jsonl 为准。"
+}

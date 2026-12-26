@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "note": "manual 维护；新词由合成层入表并记 events；同义词映射初始为空。",
+  "terms": [
+    "analytics-attribution-unmeasured",
+    "completion-card-shown-without-export",
+    "csv-field-size-limit-bypass",
+    "date-format-regression",
+    "env-above-hardcap-caption-mismatch",
+    "hard-cap-value-regression-unpinned",
+    "leading-blank-line-false-ragged",
+    "stale-ragged-test-contract",
+    "timeout-label-unlimited-vs-min-one",
+    "timing-assertion-flake-under-load",
+    "xlsx-integral-header-float-rendering"
+  ],
+  "synonyms": {}
+}
