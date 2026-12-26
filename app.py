@@ -182,16 +182,34 @@ st.markdown(
 # ---------------------------------------------------------------- 小工具
 
 
+def _sidebar_caps(defaults: cleaning.Limits) -> tuple[int, int, int, int, int, int]:
+    """侧栏每项实际允许的上限：硬顶与部署默认值取大（部署 env 更高时以 env 为准）。"""
+    return (
+        max(HARD_MAX_UPLOAD_MB, int(defaults.max_upload_mb)),
+        max(HARD_MAX_ROWS, int(defaults.max_rows)),
+        max(HARD_MAX_COLS, int(defaults.max_cols)),
+        max(HARD_MAX_CELLS, int(defaults.max_cells)),
+        max(HARD_MAX_XLSX_MB, int(defaults.max_xlsx_uncompressed_mb)),
+        max(HARD_MAX_TIMEOUT_SECONDS, int(defaults.timeout_seconds)),
+    )
+
+
+def _timeout_label(default_timeout: int) -> str:
+    """只有部署默认不限时（0）时控件才允许填 0，标签不能对默认部署承诺 0=不限。"""
+    return "处理超时（秒，0 = 不限）" if default_timeout == 0 else "处理超时（秒）"
+
+
 def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
     """左侧高级设置：按会话临时覆盖上限和超时（不写全局，避免影响别人的会话）。"""
     defaults = cleaning.current_limits()
+    upload_cap, rows_cap, cols_cap, cells_cap, xlsx_cap, timeout_cap = _sidebar_caps(defaults)
     with st.sidebar:
         st.subheader("高级设置")
         with st.expander("资源上限与处理超时", expanded=False):
             upload_mb = st.number_input(
                 "上传文件上限（MB）",
                 min_value=1,
-                max_value=max(HARD_MAX_UPLOAD_MB, int(defaults.max_upload_mb)),
+                max_value=upload_cap,
                 value=int(defaults.max_upload_mb),
                 step=1,
                 key="上限_上传MB",
@@ -199,7 +217,7 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             max_rows = st.number_input(
                 "单表行数上限",
                 min_value=1,
-                max_value=max(HARD_MAX_ROWS, int(defaults.max_rows)),
+                max_value=rows_cap,
                 value=int(defaults.max_rows),
                 step=10_000,
                 key="上限_行数",
@@ -207,7 +225,7 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             max_cols = st.number_input(
                 "单表列数上限",
                 min_value=1,
-                max_value=max(HARD_MAX_COLS, int(defaults.max_cols)),
+                max_value=cols_cap,
                 value=int(defaults.max_cols),
                 step=100,
                 key="上限_列数",
@@ -215,7 +233,7 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             max_cells = st.number_input(
                 "单元格总数上限",
                 min_value=1,
-                max_value=max(HARD_MAX_CELLS, int(defaults.max_cells)),
+                max_value=cells_cap,
                 value=int(defaults.max_cells),
                 step=100_000,
                 key="上限_单元格",
@@ -223,27 +241,27 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             xlsx_mb = st.number_input(
                 "XLSX 解压后上限（MB）",
                 min_value=1,
-                max_value=max(HARD_MAX_XLSX_MB, int(defaults.max_xlsx_uncompressed_mb)),
+                max_value=xlsx_cap,
                 value=int(defaults.max_xlsx_uncompressed_mb),
                 step=10,
                 key="上限_XLSX_MB",
             )
             default_timeout = int(defaults.timeout_seconds)
             timeout = st.number_input(
-                "处理超时（秒，0 = 不限）",
+                _timeout_label(default_timeout),
                 # 部署默认本来就不限时（0）才允许 0；否则访客最低只能设 1 秒，不能关掉超时
                 min_value=0 if default_timeout == 0 else 1,
-                max_value=max(HARD_MAX_TIMEOUT_SECONDS, default_timeout),
+                max_value=timeout_cap,
                 value=default_timeout,
                 step=10,
                 key="上限_超时",
             )
         st.caption(
-            "侧栏硬顶：上传 ≤"
-            f"{HARD_MAX_UPLOAD_MB} MB、行 ≤{HARD_MAX_ROWS:,}、列 ≤{HARD_MAX_COLS:,}、"
-            f"单元格 ≤{HARD_MAX_CELLS:,}、XLSX 解压 ≤{HARD_MAX_XLSX_MB} MB、"
-            f"超时 ≤{HARD_MAX_TIMEOUT_SECONDS} 秒（部署默认 0 不限时除外）。"
-            "只影响本次会话。部署时可用环境变量 "
+            f"侧栏硬顶：上传 ≤{upload_cap} MB、行 ≤{rows_cap:,}、列 ≤{cols_cap:,}、"
+            f"单元格 ≤{cells_cap:,}、XLSX 解压 ≤{xlsx_cap} MB、"
+            f"超时 ≤{timeout_cap} 秒"
+            + ("（部署默认 0 不限时除外）。" if default_timeout == 0 else "。")
+            + "只影响本次会话。部署时可用环境变量 "
             "`TABLE_CLEANER_MAX_UPLOAD_MB`、`TABLE_CLEANER_MAX_ROWS`、"
             "`TABLE_CLEANER_MAX_COLS`、`TABLE_CLEANER_MAX_CELLS`、"
             "`TABLE_CLEANER_MAX_XLSX_MB`、`TABLE_CLEANER_TIMEOUT_SECONDS` 改默认值（见 README）。"
@@ -1454,9 +1472,9 @@ def main() -> None:
   不会被改成另一个数字；需要时请用文本形式保存这类编号。
 - **转日期的时区**：同一列里带时区和不带时区混写时，整列保留原文并提示（不猜时区、不改日期）；
   同一时区的日期按当地时间的日期处理，时区标记不保留（Excel 不支持时区）。
-- **转日期的识别范围**：只认带完整年月日的写法（如 `2024-05-01`、`2024/5/1`、`2024-05-01 13:00`）；
-  纯数字/负数/编号（`00123`、`-5`）、纯时间（`13:00`）和中文年月日不会被猜成日期，保留原文并计入
-  「没转成功」提示。
+- **转日期的识别范围**：只认带完整年月日的写法（如 `2024-05-01`、`2024/5/1`、`2024.5.1`、`20240501`、
+  `2024-05-01 13:00`）；负数、短编号（`00123`、`-5`）、纯时间（`13:00`）和无法解析的写法不会被猜成
+  日期，保留原文并计入「没转成功」提示。
 - **合并单元格**：数据区里的合并单元格会在页面上提示——合并区域只有左上角有值，
   勾「删除指定列中有空值的行」时请留意，别把这类行当空值行删掉。
 - **公式**：XLSX 里的公式读取的是 Excel 缓存的计算结果，导出为数值；没有缓存结果的公式会显示为空。

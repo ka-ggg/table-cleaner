@@ -13,6 +13,7 @@ from __future__ import annotations
 import datetime as dt
 import time
 import tomllib
+from io import BytesIO
 from pathlib import Path
 
 import cleaning
@@ -111,6 +112,53 @@ def test_csv_ragged_check_uses_real_header_row_and_ignores_title_row() -> None:
     assert excinfo.value.params == {"row": 1, "cols": 3, "header_cols": 2}
 
 
+def test_csv_ragged_row_with_field_over_csv_size_limit_still_rejected(monkeypatch) -> None:
+    """L3-1：字段超过 csv.field_size_limit（默认 131072）时不能绕过参差预检被 pandas 静默丢列。"""
+    data = b"a,b\n1,2," + b"y" * 200_000 + b"\n"
+    monkeypatch.setattr(pd, "read_csv", lambda *a, **k: pytest.fail("ragged CSV must not reach pandas"))
+    with pytest.raises(TableError) as excinfo:
+        cleaning.load_table("长字段.csv", data)
+    assert excinfo.value.code == "csv_ragged_rows"
+    assert excinfo.value.params == {"row": 1, "cols": 3, "header_cols": 2}
+
+
+def test_csv_long_field_with_matching_width_reaches_cell_length_guard() -> None:
+    """字段超过 csv 默认字段上限但列数一致：应走到单格长度校验，不被误报参差也不静默丢内容。"""
+    long_value = "y" * 200_000
+    with pytest.raises(TableError) as excinfo:
+        cleaning.load_table("长字段.csv", _csv(f"a,b\n1,{long_value}\n"))
+    assert excinfo.value.code == "cell_too_large"
+    assert excinfo.value.params["length"] == 200_000
+
+
+def test_csv_blank_and_whitespace_lines_before_header_follow_pandas() -> None:
+    """L3-2：开头空行/纯空白行与 pandas skip_blank_lines 一致，不误报参差。"""
+    for leading in ("\n", " \n", "\n\n  \n"):
+        loaded = cleaning.load_table("空行.csv", _csv(leading + "a,b\n1,2\n"))
+        assert loaded.df.shape == (1, 2), (leading, loaded.df)
+        assert list(loaded.df.columns) == ["a", "b"]
+
+    # 空行夹在标题行与表头之间：表头在第 2 个非空行
+    loaded = cleaning.load_table("标题空行.csv", _csv("标题\n\na,b\n1,2\n"), header_row=2)
+    assert loaded.df.shape == (1, 2)
+    assert list(loaded.df.columns) == ["a", "b"]
+
+    # 数据行里的空行被跳过；表头行 2 取数据行时与基线一样报无数据行
+    loaded = cleaning.load_table("数据空行.csv", _csv("a,b\n1,2\n\n3,4\n"))
+    assert loaded.df.shape == (2, 2)
+    assert loaded.df["a"].tolist() == ["1", "3"]
+
+    with pytest.raises(TableError) as excinfo:
+        cleaning.load_table("表头第二行.csv", _csv("\na,b\n1,2\n"), header_row=2)
+    assert excinfo.value.code == "no_data_rows"
+
+    # 空白行不占数据行号：skipped 后第一条数据就是 row=1
+    with pytest.raises(TableError) as excinfo:
+        cleaning.load_table("空白后参差.csv", _csv("a,b\n   \n1,2,3\n"))
+    assert excinfo.value.code == "csv_ragged_rows"
+    assert excinfo.value.params == {"row": 1, "cols": 3, "header_cols": 2}
+
+
 def test_csv_quoted_commas_and_short_rows_are_still_valid() -> None:
     loaded = cleaning.load_table("引号.csv", _csv('a,b\n"1,2",3\n"x\ny",z\n'))
     assert loaded.df.shape == (2, 2)
@@ -158,19 +206,41 @@ def test_sidebar_limit_inputs_have_hard_caps(app) -> None:
     assert inputs["单表列数上限"].max == 2_000
     assert inputs["单元格总数上限"].max == 4_000_000
     assert inputs["XLSX 解压后上限（MB）"].max == 400
-    timeout = inputs["处理超时（秒，0 = 不限）"]
+    timeout = inputs["处理超时（秒）"]
     assert timeout.min == 1
     assert timeout.max == 300
 
 
+def test_timeout_label_only_advertises_zero_when_deployment_allows_it() -> None:
+    """L2-3：默认部署下限是 1 秒，标签不能写「0 = 不限」；只有部署默认 0 时才允许。"""
+    assert app_module._timeout_label(60) == "处理超时（秒）"
+    assert app_module._timeout_label(0) == "处理超时（秒，0 = 不限）"
+
+
+def test_sidebar_caps_follow_larger_deployment_defaults() -> None:
+    """L2-2：env 默认值高于硬顶时，控件上限和说明文字都以 env 为准。"""
+    defaults = cleaning.Limits(
+        max_upload_bytes=50 * 1024 * 1024,
+        max_rows=2_000_000,
+        max_cols=3_000,
+        max_cells=5_000_000,
+        max_xlsx_uncompressed_bytes=500 * 1024 * 1024,
+        timeout_seconds=500,
+    )
+    assert app_module._sidebar_caps(defaults) == (50, 2_000_000, 3_000, 5_000_000, 500, 500)
+
+
 def test_sidebar_hard_cap_respects_larger_deployment_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """部署方 env 把默认值设得比硬顶大时，控件不能因 value > max_value 打红。"""
+    """部署方 env 把默认值设得比硬顶大时，控件不能因 value > max_value 打红，说明也同步。"""
     monkeypatch.setattr(cleaning, "MAX_ROWS", app_module.HARD_MAX_ROWS * 2)
     at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=180).run()
     assert not list(at.exception), list(at.exception)
     widget = _by_label(at.number_input, "单表行数上限")
     assert widget.value == app_module.HARD_MAX_ROWS * 2
     assert widget.max == app_module.HARD_MAX_ROWS * 2
+    captions = [str(caption.value) for caption in at.caption]
+    assert any("行 ≤2,000,000" in text for text in captions), captions
+    assert any("上传 ≤20 MB" in text for text in captions), captions
 
 
 def test_batch_over_job_cap_is_rejected_before_processing(app) -> None:
@@ -233,6 +303,21 @@ def test_date_conversion_keeps_unparseable_chinese_date_and_counts_it() -> None:
     converted, failed = cleaning.convert_to_date(pd.Series(["2024年5月1日"]))
     assert failed == 1
     assert converted.tolist() == ["2024年5月1日"]
+
+
+@pytest.mark.parametrize("text", ["2024.05.01", "2024.5.1", "20240501"])
+def test_date_conversion_accepts_dot_and_compact_full_dates(text: str) -> None:
+    """L1-2：基线能转换的完整年月日写法（点号/紧凑 8 位）不能被新守卫误拒。"""
+    converted, failed = cleaning.convert_to_date(pd.Series([text]))
+    assert failed == 0
+    assert converted.iloc[0] == dt.date(2024, 5, 1)
+
+
+@pytest.mark.parametrize("text", ["12345678", "00010101", "20241340", "2024-13-40"])
+def test_date_conversion_still_keeps_bad_numeric_and_dates(text: str) -> None:
+    converted, failed = cleaning.convert_to_date(pd.Series([text]))
+    assert failed == 1
+    assert converted.tolist() == [text]
 
 
 def test_date_conversion_report_lists_kept_values() -> None:
@@ -298,6 +383,27 @@ def test_xlsx_numeric_and_date_headers_become_usable_strings() -> None:
         cleaning.CleanOptions(columns=cleaning.ColumnOps(rename=(("123", "编号"),), to_number=("2024-05-01",))),
     )
     assert list(report.df.columns) == ["编号", "2024-05-01"]
+    assert not any("不存在" in note for note in report.notes), report.notes
+
+
+def test_xlsx_integer_valued_float_header_renders_without_dot_zero() -> None:
+    """L3-4：表头行同时含整数和小数时，pandas 把整数表头提升成 2024.0；应还原成可见的 2024。"""
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append([2024, 1.5])
+    sheet.append([1, 2])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    loaded = cleaning.load_table("混合数字表头.xlsx", buffer.getvalue())
+    assert list(loaded.df.columns) == ["2024", "1.5"]
+
+    report = cleaning.clean_table(
+        loaded.df,
+        cleaning.CleanOptions(columns=cleaning.ColumnOps(rename=(("2024", "年份"),))),
+    )
+    assert list(report.df.columns) == ["年份", "1.5"]
     assert not any("不存在" in note for note in report.notes), report.notes
 
 
@@ -369,3 +475,6 @@ def test_analytics_doc_reflects_enabled_goatcounter() -> None:
     assert "GoatCounter" in analytics
     assert "未启用" not in analytics
     assert "已启用" in analytics
+    # L6-2：统计只在落地页；落地页 → Streamlit Demo 的 UTM 当前无法被 GoatCounter 观测
+    assert "无法归因" in analytics
+    assert "归因口径（已埋好" not in analytics
