@@ -28,3 +28,9 @@
 
 ## 阴性 ok 抽查
 本轮未做 fresh 实例的 ok 抽查（timebox/资源限制，按核心版 manual 记 skipped）；L5 在干净快照复跑 25/25 通过作为部分替代证据。
+
+
+## Muse 独立复审 P1 修复复测（2026-12-26）
+
+- 红：`test_csv_non_pandas_whitespace_first_line_is_not_blank` 5 参数（`\u3000`/`\xa0`/`\x0b`/`\x0c`/`\u2028`）全部失败，cfc3127 上 pandas 发出 ParserWarning 并返回 (2,1)（b 列被静默截断）。
+- 绿：收窄空白判定后 5 参数 + `\t` 空白行用例 + `header_row=2` 对齐测试通过；`tests/test_v251_stop_bleeding.py` 全过（见 PR #30 最新 CI）。

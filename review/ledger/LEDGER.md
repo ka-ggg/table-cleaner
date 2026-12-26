@@ -7,8 +7,8 @@
 - round: `r1-20261226-v251-s0a`
 - 审查提交：`d2637cd`（基线 `f74e058`；修复 `c963a3d`，测试 `30f0ec2`）
 - 档位：标准审 · 核心版（manual）；构建/跳过项见 `rounds.jsonl.skipped`
-- 发现：P0 1 / P1 4 / P2 6（合并后 11 条；原始报告 15 条）
-- 处置：全部 fixed；waiver 0；降级/消解 0
+- 发现：P0 1 / P1 5 / P2 6（合并后 12 条；原始报告 15 条 + Muse 独立复审 F12）
+- 处置：全部 fixed（F12 由 Muse 独立复审发现后修复）；waiver 0；降级/消解 0；Muse 复审 P2×7 转 S0b 债
 - 验证：本地 3.12 全量 878 passed（3.12，本地全量，113s）；ruff/mypy 通过；CI：PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）
 - 账本事件：`events.jsonl` 追加 22 条（哈希链，v0：sha256(prev_hash + canonical_json)）
 
@@ -27,6 +27,7 @@
 | F9 | P2 | boundary | L5 | `1f5c12e2a847a3eb` | fixed |
 | F10 | P2 | spec_mismatch | L5 | `3f71fda90d859fd8` | fixed |
 | F11 | P2 | boundary | L5 | `204751207a4a5345` | fixed |
+| F12 | P1 | silent_misalign | Muse | `ce329c008da8eec6` | fixed |
 
 ## 原始 lens 报告 → 合并
 

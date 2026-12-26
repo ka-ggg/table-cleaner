@@ -133,7 +133,7 @@ def test_csv_long_field_with_matching_width_reaches_cell_length_guard() -> None:
 
 def test_csv_blank_and_whitespace_lines_before_header_follow_pandas() -> None:
     """L3-2：开头空行/纯空白行与 pandas skip_blank_lines 一致，不误报参差。"""
-    for leading in ("\n", " \n", "\n\n  \n"):
+    for leading in ("\n", " \n", "\t \n", "\n\n  \n"):
         loaded = cleaning.load_table("空行.csv", _csv(leading + "a,b\n1,2\n"))
         assert loaded.df.shape == (1, 2), (leading, loaded.df)
         assert list(loaded.df.columns) == ["a", "b"]
@@ -157,6 +157,25 @@ def test_csv_blank_and_whitespace_lines_before_header_follow_pandas() -> None:
         cleaning.load_table("空白后参差.csv", _csv("a,b\n   \n1,2,3\n"))
     assert excinfo.value.code == "csv_ragged_rows"
     assert excinfo.value.params == {"row": 1, "cols": 3, "header_cols": 2}
+
+
+@pytest.mark.parametrize("blank_char", ["\u3000", "\xa0", "\x0b", "\x0c", "\u2028"])
+def test_csv_non_pandas_whitespace_first_line_is_not_blank(blank_char: str) -> None:
+    """Muse P1：pandas skip_blank_lines 只认空格/Tab；全角空格等行会被当成表头。
+
+    扫描器若把它们当空白跳过，会放行随后字段更多的行，pandas 只发 ParserWarning
+    静默截断（丢列）。修法：空白判定只认 ' ' 与 '\\t'，与 pandas 对齐 → 报 csv_ragged_rows。
+    """
+    data = _csv(f"{blank_char}\na,b\n1,2\n")
+    with pytest.raises(TableError) as excinfo:
+        cleaning.load_table("非空白首行.csv", data)
+    assert excinfo.value.code == "csv_ragged_rows"
+    assert excinfo.value.params == {"row": 1, "cols": 2, "header_cols": 1}
+
+    # 表头在第 2 行时与 pandas 一致：第一行是 1 列表头、第二行是 2 列表头
+    loaded = cleaning.load_table("非空白首行.csv", data, header_row=2)
+    assert loaded.df.shape == (1, 2)
+    assert list(loaded.df.columns) == ["a", "b"]
 
 
 def test_csv_quoted_commas_and_short_rows_are_still_valid() -> None:

@@ -212,8 +212,10 @@ def _iter_csv_record_field_counts(text: str, delimiter: str):
     """逐条产出 CSV 记录的字段数：不物化字段，不受 ``csv.field_size_limit`` 限制。
 
     语义对齐 stdlib ``csv.reader`` 的默认方言（doublequote、引号只在字段起始生效），
-    并像 pandas ``skip_blank_lines=True`` 一样跳过空行和纯空白行；引号内的换行
-    不结束记录。只产出字段数，所以单个字段超长（>131072 字符，csv 模块会直接
+    并像 pandas ``skip_blank_lines=True`` 一样**只把空格/Tab 行当作空白行**跳过
+    （全角空格 ``\\u3000``、``\\xa0``、``\\x0b``、``\\x0c``、``\\u2028`` 等不算空白，
+    否则扫描器跳过它们、pandas 却当表头，数据行多出的字段会被静默截断）；引号内的
+    换行不结束记录。只产出字段数，所以单个字段超长（>131072 字符，csv 模块会直接
     raise csv.Error）不会让参差预检被跳过，也不会占一份字段列表内存。
     """
     fields = 1
@@ -249,7 +251,10 @@ def _iter_csv_record_field_counts(text: str, delimiter: str):
             field_start = True
             record_has_content = False
         else:
-            if not char.isspace():
+            # 必须与 pandas skip_blank_lines 的空白判定一致：只把 ' ' 与 '\t' 行当空白；
+            # 用 str.isspace() 会把全角空格/不换行空格/垂直制表等也跳过，pandas 却把这些
+            # 行当表头，后续宽行被静默截断丢列（Muse 复审 P1，2026-12-26）。
+            if char not in (" ", "\t"):
                 record_has_content = True
             field_start = False
         index += 1

@@ -18,7 +18,7 @@
     "H5"
   ],
   "tier_decided": "deep（H3/H4/H5 机械命中；资源不足未走用户 waiver，降格标准 core manual 并记录）",
-  "verdict": "FIX-FIRST → 修复完成；CI 3.11/3.12 全绿，无 open P0/P1 → 满足 MERGE-OK 条件（按 2026-12-26 11:24 授权待 Muse 复核后合并）",
+  "verdict": "FIX-FIRST → 修复完成（自审）+ Muse 独立复审发现 P1 F12 → 已修复并补回归；CI 以 PR #30 最新 checks 为准；无 open P0/P1",
   "disposition": "修复后复审完成：P0×1、P1×4、P2×6 全部 fixed；无 waiver、无降级消解",
   "lens_stats": {
     "L1": {
@@ -165,5 +165,20 @@
     "Streamlit Cloud maxUploadSize 实机、Dify 远程审核、GoatCounter 后台数据（范围外/无网络）"
   ],
   "fulltest": "878 passed（3.12，本地全量，113s）",
-  "ci": "PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）"
+  "ci": "PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）",
+  "muse_review": {
+    "at": "2026-12-26T13:12:32Z",
+    "verdict": "FIX-FIRST (1 open P1, 不合并; 修复后下一轮复审自动合并)",
+    "finding": "F12 (P1): char.isspace() vs pandas skip_blank_lines — 非空格 Unicode 空白首行导致静默截断丢列",
+    "p2_debt": [
+      "P2-1 batch_signature 逐 job 重复 sha256（多工作表共用 data 应按 id 去重）",
+      "P2-2 批量 total_bytes 无条件计入主文件字节（未处理主文件时误拒）",
+      "P2-3 CSV 流式扫描 deadline 仅每 20000 条记录检查（单条超长记录不中断）",
+      "P2-4 README/帮助日期白名单表述应改封闭列举（中文年月日 pandas 不认）",
+      "P2-5 标题行 CSV 报错态模板上传控件不渲染（旧模板救援路径需说明/支持）",
+      "P2-6 env 上传默认值 >20MB 时侧栏 caption 高于 server.maxUploadSize=20",
+      "P2-7 XLSX 数字/字符串同值表头碰撞测试缺失；test_v251 整文件受 streamlit skip 影响核心回归覆盖"
+    ],
+    "debt_disposition": "非阻塞 P2 转 S0b 债（本轮只修 P1 F12，按用户催办立即 push）"
+  }
 }

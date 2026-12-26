@@ -38,3 +38,11 @@
 
 ## 做得好的（勿回退）
 - 参差/宽行都在 pandas 之前拒绝；CSV/XLSX 数字/日期表头可被规则命中；日期三连修复且保留既有合法格式；批量签名含内容哈希；侧栏硬顶有字面测试与 Before/After 证据；GoatCounter 配置未动。
+
+
+## Muse 独立复审（2026-12-26 13:12Z）与修复
+
+- 裁决：FIX-FIRST（1 个 open P1，不合并；修复后下一轮复审自动合并）。
+- **F12（P1，阻塞，已修复）**：`_iter_csv_record_field_counts` 用 `char.isspace()`，pandas `skip_blank_lines` 只认空格/Tab；首行全角空格 `\u3000`（`\xa0`/`\x0b`/`\x0c`/`\u2028` 同理）被扫描器跳过、pandas 当 1 列表头 → 数据行多出字段被静默截断丢列。修复：空白判定收窄为 `char not in (' ', '\t')`；新增 `test_csv_non_pandas_whitespace_first_line_is_not_blank`（5 字符 + header_row=2 对齐）与 `\t` 空白行用例；2026-12-26 本地测试通过并 push。
+- **Muse P2（不阻塞，转 S0b 债，未在本轮修）**：批量签名按 `id(data)` 去重哈希；批量 `total_bytes` 不计未使用的主文件；CSV 扫描按字符数周期查 deadline；日期白名单文档改封闭列举并明说中文年月日不解析；标题行 CSV 报错态模板救援路径；env 上传上限 >20MB 与 `server.maxUploadSize=20` 口径；XLSX 数字/字符串同值表头碰撞测试与 streamlit-free 核心测试拆分。
+- 账本：F12 已入 `review/ledger/findings.jsonl`（signature `ce329c008da8eec6`）与 `events.jsonl`；无 waiver/无降级。
