@@ -56,9 +56,7 @@ def test_missing_dedupe_and_drop_columns_reach_report_notes() -> None:
     codes = [item.code for item in report.notice_items]
     assert "column_missing_dedupe" in codes and "column_missing_drop_missing" in codes
 
-    result = cleaning.clean_bytes(
-        "x.csv", b"a\nx\nx\n", CleanOptions(dedupe_on=("missing_dedupe",))
-    )
+    result = cleaning.clean_bytes("x.csv", b"a\nx\nx\n", CleanOptions(dedupe_on=("missing_dedupe",)))
     assert any("missing_dedupe" in note for note in result.notes)
     assert "## 处理提示" in result.report_text
     assert "## 列变换提示" not in result.report_text
