@@ -276,7 +276,7 @@
       <p><strong>在线版是服务端处理，这一点不含糊。</strong>文件上传到托管服务器，只在内存里清洗，不写入磁盘，会话结束释放。没有账号，也不存你的文件。</p>
       <p>但「不落盘」不等于「没离开你的电脑」。工资表、客户名单这类敏感数据，建议本地运行：<code>git clone</code> 后 <code>streamlit run app.py</code>，全程不出本机。步骤在 <a href="https://github.com/ka-ggg/table-cleaner">GitHub 仓库</a> 里。</p>
       <p>同系列另外四个工具（拆分/合并、证件照换底色、图片压缩、图片加水印）是纯前端的，文件不上传。这一页把区别写明，免得混为一谈。</p>
-      <p>当前未启用访问统计，本页默认不加载第三方统计脚本；若以后启用 GoatCounter，只会多加载它的计数脚本。</p>
+      <p>本页使用 GoatCounter 访问统计（无 cookie，只记页面访问，不碰你的文件）。</p>
     </div>
   </section>
 
@@ -314,7 +314,7 @@
 <!-- 访问统计（GoatCounter，可插拔）：默认关闭，GOATCOUNTER_CODE 留空时不加载任何外部脚本。
      注册后填入站点代码即可启用；统计口径见 ANALYTICS.md 与 PR #28（ANALYTICS.md 由 PR #28 引入）。 -->
 <script>
-window.GOATCOUNTER_CODE = "";
+window.GOATCOUNTER_CODE = "ka-ggg";
 (function () {
   var code = window.GOATCOUNTER_CODE;
   if (!code) return;
