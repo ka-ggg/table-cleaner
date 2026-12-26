@@ -18,7 +18,7 @@
     "H5"
   ],
   "tier_decided": "deep（H3/H4/H5 机械命中；资源不足未走用户 waiver，降格标准 core manual 并记录）",
-  "verdict": "FIX-FIRST → 修复完成（无 open P0/P1；本地 3.12 全量 + ruff + mypy 绿；CI 以 PR checks 为准）",
+  "verdict": "FIX-FIRST → 修复完成；CI 3.11/3.12 全绿，无 open P0/P1 → 满足 MERGE-OK 条件（按 2026-12-26 11:24 授权待 Muse 复核后合并）",
   "disposition": "修复后复审完成：P0×1、P1×4、P2×6 全部 fixed；无 waiver、无降级消解",
   "lens_stats": {
     "L1": {
@@ -165,5 +165,5 @@
     "Streamlit Cloud maxUploadSize 实机、Dify 远程审核、GoatCounter 后台数据（范围外/无网络）"
   ],
   "fulltest": "878 passed（3.12，本地全量，113s）",
-  "ci": "pending（PR 打开后以 checks 为准）"
+  "ci": "PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）"
 }

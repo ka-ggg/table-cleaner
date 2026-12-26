@@ -9,8 +9,8 @@
   - F2/F3/F4/F5（P1）已修复并复测：空行/纯空白行按 pandas 语义；旧测试契约更新；日期补点号/紧凑格式；ANALYTICS 归因如实化。
   - F6–F11（P2）全部修复（float 表头、env 说明、超时标签、硬顶字面断言、双失败导流卡测试、计时 flaky）。
   - 无 open P0/P1；无 waiver；无降级/消解（消解率 0，降级率 0）。
-  - 本地验证：878 passed（3.12，本地全量，113s）；ruff/mypy 通过；CI 状态：pending（PR 打开后以 checks 为准）。
-- **裁决：FIX-FIRST → 修复完成（若 CI 3.11/3.12 绿则满足 MERGE-OK 条件：无 open P0/P1、P2 已处置、冻结承诺核销、账本已写）**。
+  - 本地验证：878 passed（3.12，本地全量，113s）；ruff/mypy 通过；CI 状态：PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）。
+- **裁决：FIX-FIRST → 修复完成；无 open P0/P1、P2 已处置、冻结承诺核销、CI 3.11/3.12 全绿 → 满足 MERGE-OK 条件（按 11:24 授权待 Muse 复核后合并）**。
 - 要用户/Muse 决定的事：无代码层 P0/P1 待决；按 2026-12-26 11:24 授权，由 Muse 按多棱镜 v2 复核并合并；本次 PR 已附 Before/After 证据与账本。
 
 ## 发现表（详见 `ledger/findings.jsonl`）

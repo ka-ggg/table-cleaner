@@ -19,7 +19,7 @@
 - `ruff check .`：All checks passed
 - `mypy`：Success: no issues found in 23 source files
 - `pytest -q -rs`（3.12，本地全量）：**878 passed（3.12，本地全量，113s）**
-- PR CI（3.11 / 3.12 / mypy / ruff）：**pending（PR 打开后以 checks 为准）**
+- PR CI（3.11 / 3.12 / mypy / ruff）：**PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）**
 - 浏览器实测：Chromium headless-shell 156，1440×1000，light，真实 Streamlit 服务
   baseline `f74e058` vs 改动 `c963a3d`；证据见 `evidence/v251/`。
   - 侧栏初始：before 无硬顶说明、标签「0 = 不限」；after 显示硬顶数值与超时标签。

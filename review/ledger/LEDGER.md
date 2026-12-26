@@ -9,7 +9,7 @@
 - 档位：标准审 · 核心版（manual）；构建/跳过项见 `rounds.jsonl.skipped`
 - 发现：P0 1 / P1 4 / P2 6（合并后 11 条；原始报告 15 条）
 - 处置：全部 fixed；waiver 0；降级/消解 0
-- 验证：本地 3.12 全量 878 passed（3.12，本地全量，113s）；ruff/mypy 通过；CI：pending（PR 打开后以 checks 为准）
+- 验证：本地 3.12 全量 878 passed（3.12，本地全量，113s）；ruff/mypy 通过；CI：PR #30 双 runs 全绿：pytest 3.11/3.12、mypy、ruff 均 success（runs 51943855415 / 51943885122）
 - 账本事件：`events.jsonl` 追加 22 条（哈希链，v0：sha256(prev_hash + canonical_json)）
 
 ## 发现清单
