@@ -1,0 +1,12 @@
+{
+  "lens": "L1",
+  "round": "r1-20261226-v251-s0a",
+  "tier": "standard-core-manual",
+  "criteria": "规格验收（SPEC-1..8 对照实现/测试/文档）",
+  "summary": "SPEC 有实现/测试/文档一致；发现 1 P0（字段超长绕过）与 1 P1（日期格式回退）",
+  "raw_findings": [
+    "F1 (L1-1, P0)",
+    "F4 (L1-2, P1)"
+  ],
+  "note": "原始 lens 为 fresh subagent 独立上下文（互不可见）；此处为人工压缩归档，完整原始输出仅在会话记录，字段以 ledger/findings.jsonl 为准。"
+}

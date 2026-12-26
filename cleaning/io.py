@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import csv
+import math
 import re
 import zipfile
+from datetime import date, datetime
 from io import BytesIO, StringIO
 from typing import Any
 
@@ -206,6 +208,107 @@ def _csv_fields_exceed(text: str, delimiter: str, max_cols: int) -> bool:
     return False
 
 
+def _iter_csv_record_field_counts(text: str, delimiter: str):
+    """逐条产出 CSV 记录的字段数：不物化字段，不受 ``csv.field_size_limit`` 限制。
+
+    语义对齐 stdlib ``csv.reader`` 的默认方言（doublequote、引号只在字段起始生效），
+    并像 pandas ``skip_blank_lines=True`` 一样**只把空格/Tab 行当作空白行**跳过
+    （全角空格 ``\\u3000``、``\\xa0``、``\\x0b``、``\\x0c``、``\\u2028`` 等不算空白，
+    否则扫描器跳过它们、pandas 却当表头，数据行多出的字段会被静默截断）；引号内的
+    换行不结束记录。只产出字段数，所以单个字段超长（>131072 字符，csv 模块会直接
+    raise csv.Error）不会让参差预检被跳过，也不会占一份字段列表内存。
+    """
+    fields = 1
+    quoted = False
+    field_start = True
+    record_has_content = False
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if quoted:
+            if char == '"':
+                if index + 1 < length and text[index + 1] == '"':
+                    index += 2
+                    continue
+                quoted = False
+            index += 1
+            continue
+        if char == '"' and field_start:
+            quoted = True
+            field_start = False
+            record_has_content = True
+        elif char == delimiter:
+            fields += 1
+            field_start = True
+            record_has_content = True
+        elif char == "\n" or char == "\r":
+            if char == "\r" and index + 1 < length and text[index + 1] == "\n":
+                index += 1
+            if record_has_content:
+                yield fields
+            fields = 1
+            field_start = True
+            record_has_content = False
+        else:
+            # 必须与 pandas skip_blank_lines 的空白判定一致：只把 ' ' 与 '\t' 行当空白；
+            # 用 str.isspace() 会把全角空格/不换行空格/垂直制表等也跳过，pandas 却把这些
+            # 行当表头，后续宽行被静默截断丢列（Muse 复审 P1，2026-12-26）。
+            if char not in (" ", "\t"):
+                record_has_content = True
+            field_start = False
+        index += 1
+    if record_has_content:
+        yield fields
+
+
+def _scan_csv_shape(
+    data: bytes,
+    encoding: str,
+    delimiter: str,
+    header_row: int,
+    limits: Limits,
+    deadline: Deadline | None = None,
+    *,
+    text: str | None = None,
+) -> tuple[int, int, tuple[int, int, int] | None] | None:
+    """一次流式扫描得到（数据行数, 最大列数, 参差信息或 None）；样本不足返回 None。
+
+    与 pandas 一样跳过空行/纯空白行后再定位表头（第 header_row 个非空记录）；
+    参差信息是第一条字段数 > 表头列数的数据行 ``(第几条数据, 字段数, 表头列数)``。
+    超过行数上限就早停，不必读完整个文件；字段数超过 max_cols 由
+    ``_csv_fields_exceed`` 早停并以 ``(0, max_cols+1)`` 返回，交给形状限额报错。
+    """
+    if text is None:
+        text = data.decode(encoding, errors="ignore")
+    if _csv_fields_exceed(text, delimiter, limits.max_cols):
+        return 0, limits.max_cols + 1, None  # 宽行早停：不创建字段列表，也不进入 pandas
+    total = 0
+    max_cols = 1
+    header_cols: int | None = None
+    data_row = 0
+    ragged: tuple[int, int, int] | None = None
+    stop_after = limits.max_rows + header_row
+    for index, fields in enumerate(_iter_csv_record_field_counts(text, delimiter), 1):
+        if deadline is not None and index % 20000 == 0:
+            deadline.check("预检 CSV 行列数")
+        total += 1
+        if fields > max_cols:
+            max_cols = fields
+        if header_cols is None:
+            if total == header_row:
+                header_cols = max(fields, 1)
+            continue
+        data_row += 1
+        if ragged is None and fields > header_cols:
+            ragged = (data_row, fields, header_cols)
+        if total > stop_after:
+            break  # 早停：已足够判定行数超限
+    if header_cols is None:
+        return None  # 文件比 header_row 还短：交给 pandas 报表头行过大/空文件
+    return max(total - header_row, 0), max_cols, ragged
+
+
 def _estimate_csv_shape(
     data: bytes,
     encoding: str,
@@ -216,43 +319,16 @@ def _estimate_csv_shape(
     *,
     text: str | None = None,
 ) -> tuple[int, int] | None:
-    """解析前估算 CSV 的行列数（行数已扣掉表头上面的行）。
+    """解析前估算 CSV 的行列数（行数已扣掉表头上面的空行与标题行）。
 
-    用 csv.reader 逐条读记录，所以引号内的换行算同一个单元格，
-    不会把一条记录当成多行（这是 splitlines 会犯的错）。
-    超过行数上限就早停，不必读完整个文件。
+    用不物化字段的流式计数器（``_iter_csv_record_field_counts``），所以引号内的
+    换行算同一个单元格，也不是 csv 模块字段长度上限的牺牲品。
     """
     lim = limits or current_limits()
-    if text is None:
-        text = data.decode(encoding, errors="ignore")
-    if _csv_fields_exceed(text, delimiter, lim.max_cols):
-        return 0, lim.max_cols + 1  # 宽行早停：不创建字段列表，也不进入 pandas
-    reader = csv.reader(StringIO(text), delimiter=delimiter)
-    try:
-        header = next(reader)
-    except StopIteration:
+    scan = _scan_csv_shape(data, encoding, delimiter, header_row, lim, deadline, text=text)
+    if scan is None:
         return None
-    except csv.Error:
-        return None  # 引号坏掉的文件交给 read_csv 报「格式无法解析」
-    cols = max(len(header), 1)
-    if cols > lim.max_cols:
-        return 0, cols  # 表头本身超列数上限，直接交给 check_shape_limits
-    total = 1
-    try:
-        for index, record in enumerate(reader, 1):
-            total += 1
-            record_cols = len(record)
-            if record_cols > cols:
-                cols = record_cols
-                if cols > lim.max_cols:
-                    break  # 宽行早停：已足够判定列数超限，不进入 pandas
-            if total > lim.max_rows + header_row:
-                break  # 早停：已足够判定行数超限
-            if deadline is not None and index % 20000 == 0:
-                deadline.check("预检 CSV 行列数")
-    except csv.Error:
-        pass  # 能数多少算多少，真正的报错留给 read_csv
-    return max(total - header_row, 0), cols
+    return scan[0], scan[1]
 
 
 def _utf8_size(text: str, chunk: int = 1 << 20) -> int:
@@ -304,10 +380,20 @@ def _read_csv(
             params={"bytes": decoded_bytes, "limit": limits.max_upload_bytes},
         )
     delimiter = _detect_delimiter(text)
-    # 先按行数和表头列数预检，超限的文件不进入 read_csv，避免先占满内存
-    estimate = _estimate_csv_shape(data, encoding, delimiter, header_row, limits, deadline, text=text)
-    if estimate is not None:
-        check_shape_limits(*estimate, "文件", limits=limits)
+    # 一次流式扫描同时做形状预检与参差检查；超限/参差都不进入 pandas
+    scan = _scan_csv_shape(data, encoding, delimiter, header_row, limits, deadline, text=text)
+    if scan is not None:
+        rows, cols, ragged = scan
+        check_shape_limits(rows, cols, "文件", limits=limits)
+        if ragged is not None:
+            data_row, field_count, header_cols = ragged
+            raise TableError(
+                f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。"
+                "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
+                "如果本来就该多一列，请先补上表头再上传；如果文件开头有标题行，请把表头行改成真正的表头所在行。",
+                code="csv_ragged_rows",
+                params={"row": data_row, "cols": field_count, "header_cols": header_cols},
+            )
     deadline.check("读取 CSV")
     if encoding == "gb18030":
         notices.append(
@@ -320,7 +406,7 @@ def _read_csv(
     # 预检完成后释放解码文本：交给 pandas 直接从原始字节按同一编码解码，
     # 不再同时保留 text + StringIO 副本 + 解析中间结果，也避免 pandas 3 字符串 dtype 的额外副本。
     text = ""
-    estimate = None
+    scan = None
     try:
         df = pd.read_csv(
             BytesIO(data),
@@ -329,6 +415,8 @@ def _read_csv(
             keep_default_na=False,  # "NA"、"null" 这类文字不当缺失值
             header=header_row - 1,
             encoding=encoding,
+            # 首列永远是数据列；配合上面的参差预检，绝不让 pandas 把首列偷当成索引。
+            index_col=False,
         )
     except pd.errors.EmptyDataError:
         if header_row > 1:
@@ -574,6 +662,41 @@ def _normalize_headers(df: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
     return out, [item.message for item in notices]
 
 
+def _header_text(column: object) -> str:
+    """把表头单元格统一成字符串：数字/日期表头也要变成用户能手写和应用列名。
+
+    Excel 的数字表头会读成 int，日期表头会读成 datetime/Timestamp；直接 str()
+    在数字上没问题，但日期会变成「2024-05-01 00:00:00」。整日的日期统一成
+    YYYY-MM-DD，和 CSV 里常见的日期表头保持一致；空值给空串，交给后面命名「列N」。
+    """
+    if column is None:
+        return ""
+    try:
+        if bool(pd.isna(column)):
+            return ""
+    except (TypeError, ValueError):
+        pass  # 非标量（极少见）交给 str()
+    if isinstance(column, datetime):
+        if (
+            column.tzinfo is None
+            and column.hour == 0
+            and column.minute == 0
+            and column.second == 0
+            and column.microsecond == 0
+        ):
+            return column.strftime("%Y-%m-%d")
+        if column.tzinfo is None:
+            return column.strftime("%Y-%m-%d %H:%M:%S")
+        return column.isoformat()
+    if isinstance(column, date):
+        return column.isoformat()
+    if isinstance(column, float) and math.isfinite(column) and column.is_integer() and abs(column) < 10**15:
+        # 表头行同时含整数和小数时 pandas 会把整行提升成 float（2024 变成 2024.0）；
+        # 还原成 Excel 里看到的整数文本，按可见列名写的规则才能命中。
+        return str(int(column))
+    return str(column)
+
+
 def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[Notice]]:
     """同 ``_normalize_headers``，但返回带稳定 code/params 的 ``Notice`` 列表。"""
     notices: list[Notice] = []
@@ -583,7 +706,7 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
     trimmed: list[dict[str, str]] = []
     duplicated = False
     for position, column in enumerate(df.columns, 1):
-        raw = str(column)
+        raw = _header_text(column)
         text = raw.strip()
         auto = not text or _UNNAMED_RE.fullmatch(text)
         if auto:
@@ -599,7 +722,9 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
             duplicated = True
         seen.add(text)
         columns.append(text)
-    renamed_pairs = [{"from": str(old), "to": new} for old, new in zip(df.columns, columns) if str(old) != new]
+    renamed_pairs = [
+        {"from": _header_text(old), "to": new} for old, new in zip(df.columns, columns) if _header_text(old) != new
+    ]
     if auto_named:
         notices.append(
             Notice(
@@ -627,7 +752,9 @@ def _normalize_headers_detailed(df: pd.DataFrame) -> tuple[pd.DataFrame, list[No
                 {"renamed": renamed_pairs},
             )
         )
-    if columns == [str(column) for column in df.columns]:
+    # 必须和真实列标签比：原来拿 str(column) 和自己比，数字/日期表头会被判「没变化」
+    # 而原样返回，后续按字符串列名操作就静默失效（XLSX 数字/日期表头缺口）。
+    if columns == list(df.columns):
         return df, notices
     out = df.copy()
     out.columns = columns

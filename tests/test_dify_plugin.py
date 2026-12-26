@@ -243,9 +243,9 @@ def test_requirements_keep_only_runtime_dependencies() -> None:
     ]
     assert len(lines) == 3
     joined = " ".join(lines)
-    assert re.search(r"^dify_plugin>=0\.9\.0,<0\.12$", lines[0])
+    assert re.search(r"^dify_plugin>=0\.11\.2,<0\.12$", lines[0])
     assert re.search(r"^pandas>=2\.2,<4$", lines[1])
-    assert re.search(r"^openpyxl>=3\.1,<4$", lines[2])
+    assert re.search(r"^openpyxl>=3\.1\.5,<4$", lines[2])
     for forbidden in ("streamlit", "pillow", "polars", "duckdb", "xlrd", "git+", "http"):
         assert forbidden not in joined.lower()
     assert (PLUGIN_DIR / "main.py").is_file()

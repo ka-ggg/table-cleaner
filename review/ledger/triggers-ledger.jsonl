@@ -1,0 +1,1 @@
+{"commit": "d2637cd", "files_changed": 17, "lines_changed": "见 git diff f74e058..d2637cd --stat", "outcome": "unknown", "reviewed": true, "tier_decided": "deep", "tier_executed": "standard-core-manual", "triggers_hit": ["H3", "H4", "H5"], "ts": "2026-12-26T11:52:58Z"}

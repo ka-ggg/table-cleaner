@@ -464,6 +464,10 @@ _ERROR_MESSAGES: dict[str, Any] = {
     ),
     "csv_empty": lambda p: "The CSV file has no data (it is empty or contains only whitespace).",
     "csv_parse_error": lambda p: "The CSV file could not be parsed. Check the delimiter and that quotes are balanced.",
+    "csv_ragged_rows": lambda p: (
+        f"The CSV has {p.get('header_cols', 0)} header columns but data row {p.get('row', 0)} has "
+        f"{p.get('cols', 0)} fields. Remove the extra delimiter/field, or add the column to the header and try again."
+    ),
     "csv_encoding_unrecognized": lambda p: (
         "The CSV encoding could not be recognized. Save it as CSV UTF-8 and try again."
     ),

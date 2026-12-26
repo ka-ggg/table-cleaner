@@ -1,0 +1,11 @@
+{
+  "lens": "L4",
+  "round": "r1-20261226-v251-s0a",
+  "tier": "standard-core-manual",
+  "criteria": "差分测试（base f74e058 vs head 5ee8060，独立归档）",
+  "summary": "仅 1 个非预期回归 L4-1（前置空行误拒），与 L2-1/L3-2 同根因；TITLED_CSV 行为变化属 SPEC-2 预期",
+  "raw_findings": [
+    "F2 (L4-1, P1)"
+  ],
+  "note": "原始 lens 为 fresh subagent 独立上下文（互不可见）；此处为人工压缩归档，完整原始输出仅在会话记录，字段以 ledger/findings.jsonl 为准。"
+}

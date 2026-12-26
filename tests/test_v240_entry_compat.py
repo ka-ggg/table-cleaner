@@ -96,7 +96,10 @@ def test_explicit_pandas_matches_default_bytes_and_report():
     default = cleaning.clean_bytes("订单.csv", data, options)
     explicit = cleaning.clean_bytes("订单.csv", data, options, engine="pandas")
     assert default.data == explicit.data
-    assert default.report_text == explicit.report_text
+    # 报告里的建议文件名带秒级时间戳；两次调用跨秒时不能算不一致（全量跑时曾偶发失败）
+    assert re.sub(r"_\d{8}-\d{6}\.csv", "_<timestamp>.csv", default.report_text) == re.sub(
+        r"_\d{8}-\d{6}\.csv", "_<timestamp>.csv", explicit.report_text
+    )
     assert default.steps == explicit.steps
 
 

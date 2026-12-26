@@ -1,0 +1,13 @@
+{
+  "lens": "L2",
+  "round": "r1-20261226-v251-s0a",
+  "tier": "standard-core-manual",
+  "criteria": "语义正确性（输入域/错误契约/静默变换/幂等）",
+  "summary": "发现 1 P1（前置空行误拒）与 2 P2（env 说明/超时标签）；其余语义项通过",
+  "raw_findings": [
+    "F2 (L2-1, P1)",
+    "F7 (L2-2, P2)",
+    "F8 (L2-3, P2)"
+  ],
+  "note": "原始 lens 为 fresh subagent 独立上下文（互不可见）；此处为人工压缩归档，完整原始输出仅在会话记录，字段以 ledger/findings.jsonl 为准。"
+}

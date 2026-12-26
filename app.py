@@ -43,6 +43,20 @@ PARSE_CACHE_MAX_BYTES = 8 * 1024 * 1024
 # 计算反馈阈值（规划 5.2）：超过 2 万行时 spinner 里带上行数×列数，让等待有依据。
 FEEDBACK_SPINNER_MAX_ROWS = 20_000
 
+# v2.5.1 公网止血（backlog P0-2/P0-3）：侧栏允许按会话调整限额，但每一项都有硬顶，
+# 避免访客把共享进程的上限调到任意大或把超时设成 0（不限）。部署方用环境变量
+# 把默认值设得比硬顶大时，以部署默认值为上限（合法值不能被 max_value 卡住）。
+HARD_MAX_UPLOAD_MB = 20
+HARD_MAX_ROWS = 1_000_000
+HARD_MAX_COLS = 2_000
+HARD_MAX_CELLS = 4_000_000
+HARD_MAX_XLSX_MB = 400
+HARD_MAX_TIMEOUT_SECONDS = 300
+# 批量一次的总量硬顶：20 项、总字节 30 MB。校验发生在 getvalue() 拷贝之前，
+# 与 .streamlit/config.toml 的 server.maxUploadSize = 20 一起挡住批量场景的共享进程风险。
+BATCH_MAX_JOBS = 20
+BATCH_MAX_TOTAL_BYTES = 30 * 1024 * 1024
+
 
 class ScenarioPreset(NamedTuple):
     """一个场景预设：场景名 + 关键列同义词 + 建议动作（规划 5.4）。"""
@@ -168,16 +182,34 @@ st.markdown(
 # ---------------------------------------------------------------- 小工具
 
 
+def _sidebar_caps(defaults: cleaning.Limits) -> tuple[int, int, int, int, int, int]:
+    """侧栏每项实际允许的上限：硬顶与部署默认值取大（部署 env 更高时以 env 为准）。"""
+    return (
+        max(HARD_MAX_UPLOAD_MB, int(defaults.max_upload_mb)),
+        max(HARD_MAX_ROWS, int(defaults.max_rows)),
+        max(HARD_MAX_COLS, int(defaults.max_cols)),
+        max(HARD_MAX_CELLS, int(defaults.max_cells)),
+        max(HARD_MAX_XLSX_MB, int(defaults.max_xlsx_uncompressed_mb)),
+        max(HARD_MAX_TIMEOUT_SECONDS, int(defaults.timeout_seconds)),
+    )
+
+
+def _timeout_label(default_timeout: int) -> str:
+    """只有部署默认不限时（0）时控件才允许填 0，标签不能对默认部署承诺 0=不限。"""
+    return "处理超时（秒，0 = 不限）" if default_timeout == 0 else "处理超时（秒）"
+
+
 def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
     """左侧高级设置：按会话临时覆盖上限和超时（不写全局，避免影响别人的会话）。"""
     defaults = cleaning.current_limits()
+    upload_cap, rows_cap, cols_cap, cells_cap, xlsx_cap, timeout_cap = _sidebar_caps(defaults)
     with st.sidebar:
         st.subheader("高级设置")
         with st.expander("资源上限与处理超时", expanded=False):
             upload_mb = st.number_input(
                 "上传文件上限（MB）",
                 min_value=1,
-                max_value=None,
+                max_value=upload_cap,
                 value=int(defaults.max_upload_mb),
                 step=1,
                 key="上限_上传MB",
@@ -185,7 +217,7 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             max_rows = st.number_input(
                 "单表行数上限",
                 min_value=1,
-                max_value=None,
+                max_value=rows_cap,
                 value=int(defaults.max_rows),
                 step=10_000,
                 key="上限_行数",
@@ -193,7 +225,7 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             max_cols = st.number_input(
                 "单表列数上限",
                 min_value=1,
-                max_value=None,
+                max_value=cols_cap,
                 value=int(defaults.max_cols),
                 step=100,
                 key="上限_列数",
@@ -201,7 +233,7 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             max_cells = st.number_input(
                 "单元格总数上限",
                 min_value=1,
-                max_value=None,
+                max_value=cells_cap,
                 value=int(defaults.max_cells),
                 step=100_000,
                 key="上限_单元格",
@@ -209,21 +241,27 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             xlsx_mb = st.number_input(
                 "XLSX 解压后上限（MB）",
                 min_value=1,
-                max_value=None,
+                max_value=xlsx_cap,
                 value=int(defaults.max_xlsx_uncompressed_mb),
                 step=10,
                 key="上限_XLSX_MB",
             )
+            default_timeout = int(defaults.timeout_seconds)
             timeout = st.number_input(
-                "处理超时（秒，0 = 不限）",
-                min_value=0,
-                max_value=86_400,
-                value=int(defaults.timeout_seconds),
+                _timeout_label(default_timeout),
+                # 部署默认本来就不限时（0）才允许 0；否则访客最低只能设 1 秒，不能关掉超时
+                min_value=0 if default_timeout == 0 else 1,
+                max_value=timeout_cap,
+                value=default_timeout,
                 step=10,
                 key="上限_超时",
             )
         st.caption(
-            "只影响本次会话。部署时可用环境变量 "
+            f"侧栏硬顶：上传 ≤{upload_cap} MB、行 ≤{rows_cap:,}、列 ≤{cols_cap:,}、"
+            f"单元格 ≤{cells_cap:,}、XLSX 解压 ≤{xlsx_cap} MB、"
+            f"超时 ≤{timeout_cap} 秒"
+            + ("（部署默认 0 不限时除外）。" if default_timeout == 0 else "。")
+            + "只影响本次会话。部署时可用环境变量 "
             "`TABLE_CLEANER_MAX_UPLOAD_MB`、`TABLE_CLEANER_MAX_ROWS`、"
             "`TABLE_CLEANER_MAX_COLS`、`TABLE_CLEANER_MAX_CELLS`、"
             "`TABLE_CLEANER_MAX_XLSX_MB`、`TABLE_CLEANER_TIMEOUT_SECONDS` 改默认值（见 README）。"
@@ -1081,8 +1119,61 @@ def show_export(
             f"（CSV：{cleaning.FORMULA_MODE_LABELS[formula_mode]}；"
             f"XLSX：{cleaning.NUMBER_MODE_LABELS[number_mode]}）"
         )
+        if exports["csv"] is not None or exports["xlsx"] is not None:
+            st.markdown(
+                "下载后还要按班级/部门拆分，或把多张表合并？试试同系列的"
+                "[表格拆分/合并](https://ka-ggg.github.io/table-split-merge/"
+                "?utm_source=table-cleaner&utm_medium=done)，"
+                "文件在浏览器本地处理，不上传。"
+            )
     else:
         st.info("先点「生成下载文件」，再选择格式下载。")
+
+
+def _upload_size(item: object) -> int:
+    """上传文件字节数：优先用 Streamlit 的 size，避免为了量大小提前 getvalue() 复制一份。"""
+    size = getattr(item, "size", None)
+    if isinstance(size, int):
+        return size
+    getter = getattr(item, "getvalue", None)
+    if callable(getter):
+        value = getter()
+        return len(value) if isinstance(value, (bytes, bytearray)) else 0
+    return 0
+
+
+def _batch_limit_error(job_count: int, total_bytes: int) -> str | None:
+    """批量总量硬顶：超限给中文原因并返回 None 之前就停止，不进入逐项处理。"""
+    if job_count > BATCH_MAX_JOBS:
+        return f"批量一次最多处理 {BATCH_MAX_JOBS} 项（现在 {job_count} 项）；请分几批处理，或减少勾选的工作表/文件。"
+    if total_bytes > BATCH_MAX_TOTAL_BYTES:
+        limit_mb = BATCH_MAX_TOTAL_BYTES // (1024 * 1024)
+        return (
+            f"批量上传的总大小不能超过 {limit_mb} MB"
+            f"（现在 {total_bytes / 1024 / 1024:.1f} MB）；请分几批处理，或先把文件拆小。"
+        )
+    return None
+
+
+def batch_signature(
+    jobs: list[cleaning.BatchJob],
+    options: CleanOptions,
+    fmt_label: str,
+    formula_mode: str | None,
+    number_mode: str | None,
+) -> tuple[object, ...]:
+    """批量结果签名：文件名 + 工作表 + 字节数 + 内容 sha256 + 选项。
+
+    只记名字和大小会被「同名同大小换内容」骗过：旧 ZIP 不失效，还能下载上一批数据。
+    内容哈希让签名随字节变化；选项变化仍按原逻辑失效。
+    """
+    return (
+        tuple((job.source, job.sheet, len(job.data), hashlib.sha256(job.data).hexdigest()) for job in jobs),
+        repr(options),
+        fmt_label,
+        formula_mode,
+        number_mode,
+    )
 
 
 def show_batch(
@@ -1104,26 +1195,37 @@ def show_batch(
         return
 
     fmt_label = st.radio("批量文件格式", ["CSV", "XLSX"], index=0, horizontal=True, key="批量_格式")
-    jobs: list[cleaning.BatchJob] = []
 
     sheet_names = list(loaded.sheet_names)
-    if len(sheet_names) > 1 and data is not None:
+    multi_sheet = len(sheet_names) > 1 and data is not None
+    chosen_sheets: list[str] = []
+    if multi_sheet:
         chosen_sheets = st.multiselect(
             "一起处理当前文件的这些工作表（各生成一个文件）",
             options=sheet_names,
             default=sheet_names,
             key=f"批量_工作表_{name}",
         )
-        jobs.extend(cleaning.BatchJob(name, sheet, data) for sheet in chosen_sheets)
-    elif data is not None:
-        jobs.append(cleaning.BatchJob(name, None, data))
-
     batch_files = st.file_uploader(
         "一次上传多个 CSV/XLSX（可多选；每个文件取第一张有数据的表）",
         accept_multiple_files=True,
         key="批量_文件",
     )
-    for item in batch_files or []:
+    batch_file_list = list(batch_files or [])
+    # 在 getvalue() 把每个文件复制进内存之前先量总量：项数与总字节都有硬顶
+    base_jobs = len(chosen_sheets) if multi_sheet else (1 if data is not None else 0)
+    total_bytes = (len(data) if data is not None else 0) + sum(_upload_size(item) for item in batch_file_list)
+    limit_error = _batch_limit_error(base_jobs + len(batch_file_list), total_bytes)
+    if limit_error:
+        st.error(limit_error)
+        return
+
+    jobs: list[cleaning.BatchJob] = []
+    if multi_sheet:
+        jobs.extend(cleaning.BatchJob(name, sheet, data) for sheet in chosen_sheets)
+    elif data is not None:
+        jobs.append(cleaning.BatchJob(name, None, data))
+    for item in batch_file_list:
         jobs.append(cleaning.BatchJob(item.name, None, item.getvalue()))
     st.caption(
         "同一个 XLSX 里的多张表请用上面的工作表多选；这里按「每个文件一个结果」处理，"
@@ -1133,9 +1235,9 @@ def show_batch(
         st.info("还没有可处理的内容：勾选上面的工作表，或一次上传多个文件。")
         return
 
-    signature = (
-        tuple((job.source, job.sheet, len(job.data)) for job in jobs),
-        repr(options),
+    signature = batch_signature(
+        jobs,
+        options,
         fmt_label,
         st.session_state.get("导出_防护模式"),
         st.session_state.get("导出_编号模式"),
@@ -1370,6 +1472,9 @@ def main() -> None:
   不会被改成另一个数字；需要时请用文本形式保存这类编号。
 - **转日期的时区**：同一列里带时区和不带时区混写时，整列保留原文并提示（不猜时区、不改日期）；
   同一时区的日期按当地时间的日期处理，时区标记不保留（Excel 不支持时区）。
+- **转日期的识别范围**：只认带完整年月日的写法（如 `2024-05-01`、`2024/5/1`、`2024.5.1`、`20240501`、
+  `2024-05-01 13:00`）；负数、短编号（`00123`、`-5`）、纯时间（`13:00`）和无法解析的写法不会被猜成
+  日期，保留原文并计入「没转成功」提示。
 - **合并单元格**：数据区里的合并单元格会在页面上提示——合并区域只有左上角有值，
   勾「删除指定列中有空值的行」时请留意，别把这类行当空值行删掉。
 - **公式**：XLSX 里的公式读取的是 Excel 缓存的计算结果，导出为数值；没有缓存结果的公式会显示为空。
@@ -1379,11 +1484,13 @@ def main() -> None:
 - **防护的边界**：无法覆盖所有电子表格版本和宏场景；来源不明的文件仍需先核对内容再打开。
 - **资源限制**：当前生效的是单文件 {limits.max_upload_mb} MB、行数 {limits.max_rows:,}、列数
   {limits.max_cols:,}、单元格 {limits.max_cells:,} 个；XLSX 解压后 {limits.max_xlsx_uncompressed_mb} MB；
-  单次处理超时 {int(limits.timeout_seconds)} 秒。可在左侧「高级设置」里临时调大上传上限、行数、
-  列数、单元格总数、XLSX 解压上限和超时，只影响本次会话，不改默认值。
+  单次处理超时 {int(limits.timeout_seconds)} 秒。可在左侧「高级设置」里在上限硬顶内临时调大上传上限、行数、
+  列数、单元格总数、XLSX 解压上限和超时（硬顶：上传 {HARD_MAX_UPLOAD_MB} MB、行 {HARD_MAX_ROWS:,}、列
+  {HARD_MAX_COLS:,}、单元格 {HARD_MAX_CELLS:,}、XLSX 解压 {HARD_MAX_XLSX_MB} MB、超时 {HARD_MAX_TIMEOUT_SECONDS} 秒），
+  只影响本次会话，不改默认值；批量一次最多 20 项、总大小 30 MB。
   超过 10 万行默认分块清洗并显示进度。
-- **测试**：本版 306 项自动化测试（v2.2 既有 214 + v2.3 新增 92）覆盖主要流程，
-  但工具只做通用格式检查，不保证业务数据完全正确——重要数据请导出前人工核对。
+- **测试**：自动化测试覆盖主要流程，但工具只做通用格式检查，不保证业务数据完全正确——
+  重要数据请导出前人工核对。
 """
         )
 

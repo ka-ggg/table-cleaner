@@ -1,0 +1,13 @@
+{
+  "lens": "L5",
+  "round": "r1-20261226-v251-s0a",
+  "tier": "standard-core-manual",
+  "criteria": "变异抽样（≤6 单点变异，/tmp 副本）",
+  "summary": "M1/M2/M3/M4 被杀；M5（导流卡条件）/M6（硬顶常量改大）存活，转 F10/F9 测试盲区；附 F11 flaky",
+  "raw_findings": [
+    "F9 (L5-1, P2)",
+    "F10 (L5-2, P2)",
+    "F11 (note, P2)"
+  ],
+  "note": "原始 lens 为 fresh subagent 独立上下文（互不可见）；此处为人工压缩归档，完整原始输出仅在会话记录，字段以 ledger/findings.jsonl 为准。"
+}

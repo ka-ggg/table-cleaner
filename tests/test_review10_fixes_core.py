@@ -245,7 +245,7 @@ def test_plugin_inspect_control_header_report_rejected_before_render(monkeypatch
     with pytest.raises(PluginError) as excinfo:
         _adapter.inspect_table({"file": FakeFile("ctrl.csv", data)})
     assert excinfo.value.code == "report_too_large"
-    assert time.monotonic() - started < 2
+    assert time.monotonic() - started < 5  # 负载高时 2 秒曾偶发超时（L5 在干净 HEAD 复现）
 
 
 def test_all_core_notice_codes_have_explicit_english_renderers() -> None:

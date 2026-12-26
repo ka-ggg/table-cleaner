@@ -65,11 +65,13 @@ def two_sheet_xlsx() -> bytes:
 
 
 def test_header_row_can_be_changed_in_ui(app):
-    """上传带标题行的报表：把「表头在第几行」改成 2，行数列数跟着变。"""
+    """上传带标题行的报表：默认表头行 1 会因行列数不一致报错，改成 2 后正常。"""
     at = app()
     at.get("file_uploader")[0].upload("报表.csv", TITLED_CSV, "text/csv").run()
     assert not list(at.exception)
-    assert {m.label: m.value for m in at.metric} == {"行数": "4", "列数": "1"}
+    # 第 1 行是标题（1 列），数据行 2 列：v2.5.1 起不再静默吞列，而是中文报错
+    assert not at.metric
+    assert any("行列数不一致" in str(error.value) for error in at.error), [str(e.value) for e in at.error]
 
     _by_label(at.number_input, "表头在第几行").set_value(2).run()
     assert not list(at.exception)
@@ -227,7 +229,11 @@ def test_template_file_upload_applies_rules(app):
     template = cleaning.build_template({"表头行": 2, "删除完全重复的行": True}, name="报表模板")
     at = app()
     at.get("file_uploader")[0].upload("报表.csv", TITLED_CSV, "text/csv").run()
-    assert {m.label: m.value for m in at.metric} == {"行数": "4", "列数": "1"}
+    # 默认表头行 1 时行列数不一致，先报错；改成表头行 2 后页面才能进入后续步骤
+    assert not at.metric
+    assert any("行列数不一致" in str(error.value) for error in at.error)
+    _by_label(at.number_input, "表头在第几行").set_value(2).run()
+    assert {m.label: m.value for m in at.metric} == {"行数": "3", "列数": "2"}
 
     template_uploader = _by_label(at.get("file_uploader"), "上传之前保存的模板")
     template_uploader.set_value(("模板.json", cleaning.dumps(template), "application/json")).run()

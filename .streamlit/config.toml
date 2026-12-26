@@ -3,3 +3,9 @@
 # 2) 测试稳定：AppTest 启动会话时会尝试上报，网络不通时每项测试会卡几十秒超时。
 [browser]
 gatherUsageStats = false
+
+# v2.5.1 公网止血（backlog P0-2）：上传体积在进入应用内存前由 Streamlit 拦截。
+# 与 app.py 的 HARD_MAX_UPLOAD_MB 保持一致；不要大于 app 的硬顶，否则侧栏的上传上限
+# 形同虚设；也不要小于默认上传上限（10 MB），否则正常单文件会被服务端先拒掉。
+[server]
+maxUploadSize = 20

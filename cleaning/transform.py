@@ -35,6 +35,16 @@ _MAX_ROUND_DIGITS = 30  # round() 保留位数的上限：再大没有实际意�
 _MAX_SAFE_DIGITS = 15  # float64 保证 15 位有效数字可无损往返（超过就可能悄悄改数值）
 _MAX_RESULT_DIGITS = 100  # 计算列单个结果的位数上限（防超大整数撑爆报告/导出）
 _DIGIT_RE = re.compile(r"[0-9]")
+# 转日期只认「带完整年月日」的文本：2024-05-01 / 2024/5/1 / 2024.5.1 / 20240501 /
+# 2024-05-01 13:00 / ISO 带时区。负数、短编号（-5、00123）和纯时间（13:00）不是完整日期——
+# pandas 会把它们静默解释成公元前 5 年、公元 123 年或「运行当天」，所以先按文本形态挡掉。
+_DATE_TEXT_RE = re.compile(
+    r"^(?:"
+    r"(?:[1-9]\d{3})[-/.]\d{1,2}[-/.]\d{1,2}"
+    r"|(?:[1-9]\d{3})年\d{1,2}月\d{1,2}日"
+    r"|(?:[1-9]\d{7})"
+    r")(?:[ T].*)?$"
+)
 
 
 class _SupportsPow(Protocol):
@@ -241,19 +251,26 @@ def convert_to_number(series: pd.Series) -> tuple[pd.Series, int]:
 
 
 def convert_to_date(series: pd.Series) -> tuple[pd.Series, int]:
-    """转日期：能认出来的变成日期，认不出的保留原文；返回（新列, 失败个数）。"""
+    """转日期：能认出来的变成日期，认不出的保留原文；返回（新列, 失败个数）。
+
+    只把形似完整年月的文本交给 pandas（见 ``_DATE_TEXT_RE``），避免
+    ``-5`` / ``00123`` / ``13:00`` 被静默解析成公元前 5 年、公元 123 年或今天。
+    """
     cleaned = series.astype("string").str.strip()
+    non_empty = cleaned.notna() & cleaned.str.len().gt(0)
+    date_like = cleaned.str.match(_DATE_TEXT_RE.pattern, na=False)
+    if not bool(date_like.any()):
+        # 整列都没有像日期的文本：全部保留原文并计入失败个数
+        return series.copy(), int(non_empty.sum())
     try:
-        parsed = pd.to_datetime(cleaned, errors="coerce", format="mixed")
+        parsed = pd.to_datetime(cleaned.where(date_like), errors="coerce", format="mixed")
     except (ValueError, TypeError, OverflowError):
         # 同一列里带时区和不带时区混着写时，pandas 3 会直接抛 ValueError（不猜时区，
         # 避免把日期算错）。这种情况整列保留原文，让用户自己改，别让页面崩掉。
-        non_empty = cleaned.notna() & cleaned.str.len().gt(0)
         return series.copy(), int(non_empty.sum())
     if not pd.api.types.is_datetime64_any_dtype(parsed):
         # pandas 2.2 对混合时区不抛错，而是返回 object 列（未来版本才改成抛错）。
         # 同样当「整列没转成功、保留原文」处理，否则后面 .dt 访问器会抛原生 AttributeError。
-        non_empty = cleaned.notna() & cleaned.str.len().gt(0)
         return series.copy(), int(non_empty.sum())
     if parsed.dt.tz is not None:
         # Excel 不支持带时区的日期；保留「当地时间的墙上时间」，只去掉时区标记
@@ -261,7 +278,6 @@ def convert_to_date(series: pd.Series) -> tuple[pd.Series, int]:
     known = parsed.dropna()
     if len(known) and bool((known == known.dt.normalize()).all()):
         parsed = parsed.dt.date  # 全是整日的日期就只留日期，不显示 00:00:00
-    non_empty = cleaned.notna() & cleaned.str.len().gt(0)
     ok = parsed.notna() & non_empty
     failed = non_empty & ~ok
     failed_count = int(failed.sum())
