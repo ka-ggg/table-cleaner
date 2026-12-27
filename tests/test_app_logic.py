@@ -295,11 +295,11 @@ def test_load_header_only_csv_raises():
 
 
 def test_load_unsupported_extension_raises():
-    """不支持的格式（.txt / .xls）在读取前被拒绝。"""
-    with pytest.raises(TableError, match="只支持"):
-        load_table("数据.txt", csv_bytes("a\n1\n"))
+    """不支持的格式（.xls / 其它扩展名）在读取前被拒绝；.txt/.tsv 已支持。"""
     with pytest.raises(TableError, match="只支持"):
         load_table("老表格.xls", b"\xd0\xcf\x11\xe0")
+    with pytest.raises(TableError, match="只支持"):
+        load_table("文档.docx", b"not a table")
 
 
 def test_load_corrupt_xlsx_raises():

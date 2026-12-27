@@ -53,6 +53,7 @@ from .io import (
     ALLOWED_EXTS,
     CSV_DELIMITERS,
     LoadedTable,
+    load_pasted_table,
     load_table,
 )
 
@@ -147,6 +148,7 @@ from .templates import (
     rules_to_rename_text,
     summarize_rules,
 )
+from .texttable import DELIMITER_CODES, DELIMITER_LABELS, prepare_pasted_table, resolve_delimiter
 from .transform import (
     CleanOptions,
     ColumnOps,
@@ -215,6 +217,11 @@ __all__ = [
     "XLSX_ONE_SHEET_HINT",
     "LoadedTable",
     "load_table",
+    "load_pasted_table",
+    "prepare_pasted_table",
+    "resolve_delimiter",
+    "DELIMITER_LABELS",
+    "DELIMITER_CODES",
     "check_xlsx_uncompressed_size",
     "count_data_merges",
     "pick_xlsx_sheet",

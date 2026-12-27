@@ -56,7 +56,10 @@
 | --- | --- |
 | `ALLOWED_EXTS` / `CSV_DELIMITERS` / `XLSX_ONE_SHEET_HINT` | 支持的扩展名、CSV 分隔符表、XLSX 单表提示 |
 | `LoadedTable(df, notes, sheet_name, sheet_names)` | 读取结果：数据、非阻断说明、实际工作表名、工作簿全部表名；保持旧 4 元组解包兼容，`notice_items` 为附加属性 |
-| `load_table(filename, data, sheet=None, header_row=1, timeout=None, limits=None, allow_empty=False, deadline=None)` | 按扩展名读取 CSV/XLSX；类型/大小/空文件/损坏/超限/单格超长均抛中文 `TableError`；默认仍拒绝只有表头的空数据行文件，`allow_empty=True` 时允许（插件 clean→inspect 链路使用）；`deadline` 可复用上层总超时 |
+| `load_table(filename, data, sheet=None, header_row=1, timeout=None, limits=None, allow_empty=False, deadline=None, delimiter=None)` | 按扩展名读取 CSV/TSV/TXT/XLSX；`delimiter` 可指定 auto/tab/pipe/spaces/comma/semicolon（XLSX 不接受分隔符）；类型/大小/空文件/损坏/超限/单格超长均抛中文 `TableError`；默认仍拒绝只有表头的空数据行文件，`allow_empty=True` 时允许（插件 clean→inspect 链路使用）；`deadline` 可复用上层总超时 |
+| `load_pasted_table(text, *, has_header=True, delimiter=None, timeout=None, limits=None, allow_empty=False, deadline=None)` | 读取剪贴板/粘贴文本：支持含表头与无表头（自动生成 `列1…列N`），自动识别 Tab/竖线（含 Markdown 表格对齐行）/多空格/逗号/分号，可手动指定分隔符 |
+| `prepare_pasted_table(text, *, has_header=True, delimiter=None)` | 把粘贴文本规整成标准 CSV 字节 + 说明列表（界面复用；无表头时补列名） |
+| `DELIMITER_LABELS` / `DELIMITER_CODES` / `resolve_delimiter` | 分隔符 code/中文标签与校验（非法值抛 `invalid_delimiter`） |
 | `check_xlsx_uncompressed_size(data, limits=None)` | 解压体积预检，防压缩炸弹 |
 | `xlsx_sheet_names(archive)` / `pick_xlsx_sheet(...)` / `scan_part(...)` / `scan_xlsx_sheet(...)` / `limit_reason(exc)` | XLSX 流式预检与选表 |
 | `count_data_merges(archive, part, header_rows=1)` | 统计数据区合并单元格数量 |
@@ -115,7 +118,7 @@
 
 | 名字 | 用途 |
 | --- | --- |
-| `BatchJob(source, sheet, data)` | 一项待处理数据：文件名、工作表名（CSV 为 None）、原始字节 |
+| `BatchJob(source, sheet, data, delimiter=None)` | 一项待处理数据：文件名、工作表名（CSV 为 None）、原始字节 |
 | `BatchItem` / `BatchReport` | 单项结果 / 批次结果（ZIP 字节、逐项结果、成功数） |
 | `run_batch(jobs, options, *, export_format="csv", number_mode="text", formula_mode="quote", timeout=None, limits=None, progress=None)` | 纯函数批量处理：逐项读取→清洗→导出→打包；单项失败不拖垮整批 |
 
@@ -125,8 +128,8 @@
 | --- | --- |
 | `CleanResult` | 编程式清洗结果：来源文件名、建议输出名、文件字节、前后行数、步骤、说明、报告文本；新增 `step_items`（稳定 step key + 删行数）、`notice_items`/`load_notice_items`（结构化说明）、`removed_sample`（被删样例，最多 sample 行） |
 | `InspectResult` | 只检查结果：行列、列名、空值、重复行、可疑格式、读取说明、报告文本；新增 `load_notice_items` |
-| `clean_bytes(filename, data, options, ..., sheet=None, sample=0, allow_empty=False, engine="pandas")` | 对内存中的文件字节执行一次完整清洗并导出；单个 `Deadline` 覆盖读取/清洗/导出全流程。`engine` 同上，默认 `pandas`；`sheet` 只对 XLSX 生效，`sample>0` 时 `removed_sample` 只保留最终仍存在的列（已删列不带出原值，改名用新列名），`allow_empty=True` 允许只有表头的输入，默认值保持旧行为 |
-| `inspect_bytes(filename, data, ..., sheet=None, allow_empty=False)` | 只检查不清洗，返回结构化结果与中文报告；`sheet` 只对 XLSX 生效；`allow_empty=True` 允许只有表头的文件 |
+| `clean_bytes(filename, data, options, ..., sheet=None, sample=0, allow_empty=False, engine="pandas", delimiter=None)` | 对内存中的文件字节执行一次完整清洗并导出；单个 `Deadline` 覆盖读取/清洗/导出全流程。`engine` 同上，默认 `pandas`；`sheet` 只对 XLSX 生效，`sample>0` 时 `removed_sample` 只保留最终仍存在的列（已删列不带出原值，改名用新列名），`allow_empty=True` 允许只有表头的输入，默认值保持旧行为；`delimiter` 只对 CSV/TXT/TSV 生效 |
+| `inspect_bytes(filename, data, ..., sheet=None, allow_empty=False, delimiter=None)` | 只检查不清洗，返回结构化结果与中文报告；`sheet` 只对 XLSX 生效；`allow_empty=True` 允许只有表头的文件 |
 | `Notice` / `STEP_KEYS` / `ISSUE_KEYS` | 结构化说明载体、行步骤中文标签到稳定 key 的映射、可疑格式中文标签到稳定 key 的映射；`conversion_failed` 的 `params` 不含原始单元格值（中文原文保持兼容），适配层警告脱敏 |
 
 ### 8.2 错误 code 与安全边界（v2.5.0+）
@@ -155,7 +158,7 @@ HTTP 入口不在 `__all__` 内，通过 `python -m api.http_api` 或 console sc
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `POST /api/jobs` | 提交一次清洗；JSON 字段：`filename`、`content_base64`、可选 `template`（模板对象）或 `rules`（规则对象）、`export_format`、`formula_mode`、`number_mode` |
+| `POST /api/jobs` | 提交一次清洗；JSON 字段：`filename`（.csv/.tsv/.txt/.xlsx）、`content_base64`、可选 `delimiter`（auto/tab/pipe/spaces/comma/semicolon，仅文本文件）、`template`（模板对象）或 `rules`（规则对象）、`export_format`、`formula_mode`、`number_mode` |
 | `GET /api/jobs/{id}/result` | 取清洗后的结果文件 |
 | `GET /api/jobs/{id}/report` | 取中文清洗报告与步骤/说明（JSON） |
 

@@ -58,7 +58,7 @@ def test_table_error_keeps_legacy_constructor_and_exposes_code_params() -> None:
 
 def test_load_table_error_codes_cover_core_failures() -> None:
     with pytest.raises(TableError) as excinfo:
-        cleaning.load_table("a.txt", b"x")
+        cleaning.load_table("a.xls", b"x")
     assert excinfo.value.code == "unsupported_file_type"
 
     with pytest.raises(TableError) as excinfo:

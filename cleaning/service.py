@@ -181,6 +181,7 @@ def clean_bytes(
     sheet: str | None = None,
     sample: int = 0,
     allow_empty: bool = False,
+    delimiter: str | None = None,
     engine: str = "pandas",
 ) -> CleanResult:
     """清洗内存中的文件字节并导出，返回结果字节与报告素材。
@@ -191,6 +192,7 @@ def clean_bytes(
     才走可选引擎；CLI / HTTP API / 界面不传该参数。
     ``sheet`` 只对 XLSX 有效（默认自动选第一张非空表）；``sample`` > 0 时在
     ``removed_sample`` 返回最多 sample 行被删样例（默认 0，保持旧行为）。
+    ``delimiter`` 只对 CSV/TXT/TSV 文本有效（auto/tab/pipe/spaces/comma/semicolon）。
     """
     fmt = str(export_format or "csv").strip().lower()
     if fmt not in ("csv", "xlsx"):
@@ -209,6 +211,7 @@ def clean_bytes(
         limits=limits,
         allow_empty=allow_empty,
         deadline=deadline,
+        delimiter=delimiter,
     )
     deadline.check("清洗")
     lim = limits or current_limits()
@@ -248,10 +251,12 @@ def inspect_bytes(
     limits: Limits | None = None,
     sheet: str | None = None,
     allow_empty: bool = False,
+    delimiter: str | None = None,
 ) -> InspectResult:
     """只检查不清洗：返回行列、空值、重复行与可疑格式，不改动任何数据。
 
-    ``sheet`` 只对 XLSX 有效（默认自动选第一张非空表），默认行为不变。
+    ``sheet`` 只对 XLSX 有效（默认自动选第一张非空表），默认行为不变；
+    ``delimiter`` 只对 CSV/TXT/TSV 文本有效（自动或手动分隔符）。
     """
     deadline = Deadline(timeout)
     loaded = load_table(
@@ -263,6 +268,7 @@ def inspect_bytes(
         limits=limits,
         allow_empty=allow_empty,
         deadline=deadline,
+        delimiter=delimiter,
     )
     deadline.check("检查")
     counts = summarize(loaded.df)

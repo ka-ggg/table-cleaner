@@ -165,7 +165,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         payload = self._read_payload()
         filename = _payload_text(payload, "filename")
         if not filename:
-            raise ApiError(HTTPStatus.BAD_REQUEST, "缺少 filename（输入文件名，用于判断 CSV/XLSX）。")
+            raise ApiError(HTTPStatus.BAD_REQUEST, "缺少 filename（输入文件名，用于判断 CSV/TSV/TXT/XLSX）。")
         encoded = _payload_text(payload, "content_base64")
         if not encoded:
             raise ApiError(HTTPStatus.BAD_REQUEST, "缺少 content_base64（输入文件内容的 Base64）。")
@@ -174,6 +174,10 @@ class ApiHandler(BaseHTTPRequestHandler):
         except (binascii.Error, ValueError):
             raise ApiError(HTTPStatus.BAD_REQUEST, "content_base64 不是合法的 Base64。") from None
         options = _payload_options(payload)
+        raw_delimiter = payload.get("delimiter")
+        if raw_delimiter is not None and not isinstance(raw_delimiter, str):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "delimiter 应为字符串（auto/tab/pipe/spaces/comma/semicolon）。")
+        delimiter = _payload_text(payload, "delimiter")
         result = cleaning.clean_bytes(
             filename,
             content,
@@ -182,6 +186,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             formula_mode=str(payload.get("formula_mode", "quote")),
             number_mode=str(payload.get("number_mode", "text")),
             timeout=cleaning.current_limits().timeout_seconds or None,
+            delimiter=delimiter,
         )
         job_id = self._store.put(result)
         self._send_json(

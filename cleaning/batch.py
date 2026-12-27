@@ -23,6 +23,8 @@ class BatchJob(NamedTuple):
     source: str
     sheet: str | None
     data: bytes
+    delimiter: str | None = None
+    header_row: int | None = None
 
 
 class BatchItem(NamedTuple):
@@ -63,9 +65,10 @@ def _process_job(
             job.source,
             job.data,
             sheet=job.sheet,
-            header_row=options.header_row,
+            header_row=job.header_row if job.header_row is not None else options.header_row,
             timeout=timeout,
             limits=limits,
+            delimiter=job.delimiter,
         )
         report = clean_table(loaded.df, options)
         deadline = Deadline(timeout)

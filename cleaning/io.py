@@ -6,6 +6,7 @@ import csv
 import math
 import re
 import zipfile
+from collections.abc import Sequence
 from datetime import date, datetime
 from io import BytesIO, StringIO
 from typing import Any
@@ -15,6 +16,7 @@ import pandas as pd
 from .errors import Deadline, TableError
 from .limits import Limits, check_shape_limits, current_limits, current_max_cell_chars, header_too_large
 from .notices import Notice
+from .texttable import normalize_text_table, prepare_pasted_table, resolve_delimiter
 from .xlsx_scan import (
     _cell_too_large,
     check_xlsx_uncompressed_size,
@@ -23,7 +25,7 @@ from .xlsx_scan import (
     sanitize_xlsx_part,
 )
 
-ALLOWED_EXTS = (".csv", ".xlsx")
+ALLOWED_EXTS = (".csv", ".tsv", ".txt", ".xlsx")
 # 支持的 CSV 分隔符（Excel 另存为「CSV UTF-8」永远是逗号，其他软件/导出工具常用另外三种）
 CSV_DELIMITERS = {",": "逗号", ";": "分号", "\t": "制表符", "|": "竖线"}
 # 合并单元格/空表头：pandas 会给缺失表头起 "Unnamed: 3" 这类名字，两种都当空表头处理
@@ -107,19 +109,21 @@ def load_table(
     limits: Limits | None = None,
     allow_empty: bool = False,
     deadline: Deadline | None = None,
+    delimiter: str | None = None,
 ) -> LoadedTable:
-    """按扩展名读取 CSV/XLSX。
+    """按扩展名读取 CSV / TSV / TXT / XLSX。
 
     sheet 只在 XLSX 里有用：给表名就读这张，不给就自动取第一张有数据的表。
     header_row 是「表头在第几行」（从 1 开始），默认第 1 行。
     timeout 是协作式硬超时秒数（None = 不限），超时抛中文 TableError。
-    文件类型、大小、空文件、损坏文件都在这里拦截，错误信息可以直接展示给用户。
+    delimiter 是文本表格的分隔符（auto/tab/pipe/spaces/comma/semicolon）；
+    自动识别不对时可以手动指定；XLSX 不接受分隔符。
     """
     lim = limits or current_limits()
     name = (filename or "").lower()
     if not name.endswith(ALLOWED_EXTS):
         raise TableError(
-            "只支持 .csv 和 .xlsx 文件，请先用 Excel 另存为这两种格式。",
+            "只支持 .csv、.tsv、.txt 和 .xlsx 文件，请先用 Excel 另存为这些格式。",
             code="unsupported_file_type",
         )
     if not data:
@@ -140,12 +144,62 @@ def load_table(
         )
 
     deadline = deadline if deadline is not None else Deadline(timeout)
+    resolved_delimiter = resolve_delimiter(delimiter)
     if name.endswith(".csv"):
-        loaded = _read_csv(data, header_row, deadline, lim, allow_empty=allow_empty)
+        loaded = _read_csv(data, header_row, deadline, lim, allow_empty=allow_empty, delimiter=resolved_delimiter)
+    elif name.endswith((".txt", ".tsv")):
+        loaded = _read_csv(
+            data,
+            header_row,
+            deadline,
+            lim,
+            allow_empty=allow_empty,
+            delimiter=resolved_delimiter,
+            text_mode=True,
+            default_delimiter="tab" if name.endswith(".tsv") else "comma",
+        )
     else:
+        if resolved_delimiter != "auto":
+            raise TableError(
+                "分隔符选择只适用于 CSV/TXT/TSV 文本文件；XLSX 请用「选择工作表」切换工作表。",
+                code="invalid_delimiter",
+                params={"delimiter": resolved_delimiter},
+            )
         loaded = _read_xlsx(data, sheet, header_row, deadline, lim, allow_empty=allow_empty)
     deadline.check("读取")
     return loaded
+
+
+def load_pasted_table(
+    text: str,
+    *,
+    has_header: bool = True,
+    delimiter: str | None = None,
+    timeout: float | None = None,
+    limits: Limits | None = None,
+    allow_empty: bool = False,
+    deadline: Deadline | None = None,
+) -> LoadedTable:
+    """读取剪贴板/粘贴文本；``has_header=False`` 时自动用 列1…列N 作表头。"""
+    lim = limits or current_limits()
+    data, prep_notices = prepare_pasted_table(text, has_header=has_header, delimiter=delimiter, limits=lim)
+    if len(data) > lim.max_upload_bytes:
+        size_mb = len(data) / 1024 / 1024
+        raise TableError(
+            f"粘贴内容太大（{size_mb:.1f} MB），当前上限是 {lim.max_upload_mb} MB；请分几次粘贴或上传文件。",
+            code="file_too_large",
+            params={"size_mb": size_mb, "limit_mb": lim.max_upload_mb},
+        )
+    dl = deadline if deadline is not None else Deadline(timeout)
+    return _read_csv(
+        data,
+        1,
+        dl,
+        lim,
+        allow_empty=allow_empty,
+        extra_notices=prep_notices,
+        canonical_delimiter=True,
+    )
 
 
 # ---------------------------------------------------------------- CSV
@@ -286,6 +340,7 @@ def _scan_csv_shape(
     deadline: Deadline | None = None,
     *,
     text: str | None = None,
+    strict_width: bool = False,
 ) -> tuple[int, int, tuple[int, int, int] | None] | None:
     """一次流式扫描得到（数据行数, 最大列数, 参差信息或 None）；样本不足返回 None。
 
@@ -315,7 +370,7 @@ def _scan_csv_shape(
                 header_cols = max(fields, 1)
             continue
         data_row += 1
-        if ragged is None and fields > header_cols:
+        if ragged is None and (fields > header_cols or (strict_width and fields != header_cols)):
             ragged = (data_row, fields, header_cols)
         if total > stop_after:
             break  # 早停：已足够判定行数超限
@@ -365,14 +420,31 @@ def _csv_header_too_large(header_row: int) -> TableError:
 
 
 def _read_csv(
-    data: bytes, header_row: int, deadline: Deadline, limits: Limits, allow_empty: bool = False
+    data: bytes,
+    header_row: int,
+    deadline: Deadline,
+    limits: Limits,
+    allow_empty: bool = False,
+    *,
+    delimiter: str | None = None,
+    text_mode: bool = False,
+    default_delimiter: str = "comma",
+    extra_notices: Sequence[Notice] = (),
+    canonical_delimiter: bool = False,
 ) -> LoadedTable:
-    if b"\x00" in data:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         raise TableError(
-            "文件里有二进制内容或使用了不支持的编码，无法按文本读取；请用 Excel 另存为「CSV UTF-8」后重试。",
+            "文件是 UTF-16 编码，当前不支持；请用记事本/Excel 另存为 UTF-8 或「CSV UTF-8」后再上传。",
             code="csv_binary",
         )
-    notices: list[Notice] = []
+    if b"\x00" in data:
+        raise TableError(
+            "文件里有二进制内容或使用了不支持的编码（如 UTF-16），无法按文本读取；"
+            "请用 Excel/记事本另存为「CSV UTF-8」后重试。",
+            code="csv_binary",
+        )
+    notices: list[Notice] = list(extra_notices)
+    original_encoding = "utf-8-sig"
     try:
         text = data.decode("utf-8-sig")
         encoding = "utf-8-sig"
@@ -385,6 +457,7 @@ def _read_csv(
                 code="csv_encoding_unrecognized",
             ) from None
         encoding = "gb18030"
+        original_encoding = "gb18030"
     # GBK/GB18030 解码成 UTF-8 会放大（最多约 1.5 倍）；解码文本与副本链统一按上传上限计预算。
     decoded_bytes = _utf8_size(text)
     if decoded_bytes > limits.max_upload_bytes:
@@ -394,23 +467,71 @@ def _read_csv(
             code="limit_decoded_bytes",
             params={"bytes": decoded_bytes, "limit": limits.max_upload_bytes},
         )
-    delimiter = _detect_delimiter(text)
+    resolved_delimiter = resolve_delimiter(delimiter)
+    delimiter_label: str | None = None
+    explicit_delimiter = False
+    if canonical_delimiter:
+        explicit_delimiter = True
+        delimiter = ","
+        delimiter_label = "逗号"
+    elif text_mode or resolved_delimiter != "auto":
+        explicit_delimiter = True
+        normalized, char, delimiter_label, norm_notices = normalize_text_table(
+            text,
+            resolved_delimiter if resolved_delimiter != "auto" else "auto",
+            default=default_delimiter,
+            limits=limits,
+            max_lines=limits.max_rows + header_row + 2,
+        )
+        notices.extend(norm_notices)
+        delimiter = char
+        if normalized != text:
+            text = normalized
+            data = text.encode("utf-8")
+            encoding = "utf-8"
+            decoded_bytes = _utf8_size(text)
+            if decoded_bytes > limits.max_upload_bytes:
+                raise TableError(
+                    f"文本规整后有 {decoded_bytes:,} 字节（UTF-8），超过预算上限 {limits.max_upload_bytes:,} 字节；"
+                    "请拆分文件后再上传。",
+                    code="limit_decoded_bytes",
+                    params={"bytes": decoded_bytes, "limit": limits.max_upload_bytes},
+                )
+    else:
+        delimiter = _detect_delimiter(text)
     # 一次流式扫描同时做形状预检与参差检查；超限/参差都不进入 pandas
-    scan = _scan_csv_shape(data, encoding, delimiter, header_row, limits, deadline, text=text)
+    scan = _scan_csv_shape(
+        data,
+        encoding,
+        delimiter,
+        header_row,
+        limits,
+        deadline,
+        text=text,
+        strict_width=text_mode,
+    )
     if scan is not None:
         rows, cols, ragged = scan
         check_shape_limits(rows, cols, "文件", limits=limits)
         if ragged is not None:
             data_row, field_count, header_cols = ragged
+            if field_count > header_cols:
+                tail = (
+                    "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
+                    "如果本来就该多一列，请先补上表头再上传；如果文件开头有标题行，请把表头行改成真正的表头所在行。"
+                )
+            else:
+                tail = (
+                    "继续读取会把列错位或按空值补齐，已停止。请检查该行是否有漏写的分隔符/引号；"
+                    "如果文件开头有标题行，请把表头行改成真正的表头所在行。"
+                )
             raise TableError(
-                f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。"
-                "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
-                "如果本来就该多一列，请先补上表头再上传；如果文件开头有标题行，请把表头行改成真正的表头所在行。",
+                f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。{tail}",
                 code="csv_ragged_rows",
                 params={"row": data_row, "cols": field_count, "header_cols": header_cols},
             )
     deadline.check("读取 CSV")
-    if encoding == "gb18030":
+    if original_encoding == "gb18030":
         notices.append(
             Notice(
                 "csv_encoding_fallback",
@@ -454,13 +575,13 @@ def _read_csv(
                 {"header_row": header_row, "ignored_rows": header_row - 1},
             )
         )
-    if delimiter != ",":
+    if not explicit_delimiter and delimiter != ",":
         name = CSV_DELIMITERS[delimiter]
         notices.append(
             Notice(
                 "csv_delimiter",
                 f"文件是{name}分隔的（不是逗号），已自动按{name}解析；"
-                "如果分列不对，请用 Excel 另存为「CSV UTF-8（逗号分隔）」再上传。",
+                "如果分列不对，请用 Excel 另存为「CSV UTF-8（逗号分隔）」再上传，或手动选择分隔符。",
                 {"delimiter": delimiter, "delimiter_name": name},
             )
         )
@@ -471,9 +592,8 @@ def _read_csv(
         notices.append(
             Notice(
                 "csv_single_column",
-                "这个文件只解析出一列：没有识别到逗号、分号、制表符或竖线分隔符。"
-                "如果内容本来应该分列，请确认原文件格式，或用 Excel 另存为"
-                "「CSV UTF-8（逗号分隔）」再上传。",
+                "这个文本只解析出一列：没有识别到逗号、分号、制表符、竖线或多个空格分隔符。"
+                "如果内容本来应该分列，请在上方手动选择分隔符，或确认原文件格式。",
             )
         )
     df, header_notices = _normalize_headers_detailed(df)

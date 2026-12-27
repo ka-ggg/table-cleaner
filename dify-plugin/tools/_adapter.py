@@ -757,6 +757,25 @@ def _render_notice(notice: Notice) -> str:
             f"{p.get('count', 0)} header name(s) had leading/trailing whitespace removed; "
             "rename columns with `rename_columns` if the trim was not intended."
         )
+    if code == "text_delimiter":
+        return (
+            f'Parsed the text table using "{p.get("delimiter_name", "")}"; '
+            "change the delimiter manually if the columns look wrong."
+        )
+    if code == "text_delimiter_manual":
+        return (
+            f'Parsed the text table with the selected delimiter "{p.get("delimiter_name", "")}"; '
+            "choose another delimiter if the columns still look wrong."
+        )
+    if code == "markdown_table_separator_skipped":
+        return f"Skipped {p.get('count', 0)} Markdown table separator row(s) (---)."
+    if code == "paste_import":
+        return "Read pasted text (copied from Excel/WPS); processed in memory for this session, not saved to disk."
+    if code == "paste_generated_header":
+        return (
+            f"Pasted content was treated as having no header; generated column names "
+            f"(Column 1 ... Column {p.get('columns', 0)})."
+        )
     if code == "computed_infinite_values":
         return (
             f'Computed column "{p.get("name", "")}": {p.get("count", 0)} cell(s) resulted in infinity '
