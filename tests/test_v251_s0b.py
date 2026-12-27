@@ -137,7 +137,7 @@ def test_readme_current_counts_match_reality_and_no_stale_claims() -> None:
     assert "没有可用的托管环境" not in readme
     assert "图片批量加水印" in readme
     assert "Streamlit Community Cloud" in readme
-    assert "941" in top
+    assert "945" in top
 
 
 def test_removed_sample_frame_hides_dropped_columns_and_maps_renamed() -> None:

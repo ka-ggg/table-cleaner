@@ -13,7 +13,7 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 <img src="docs/images/hero.png" width="100%" alt="从混乱到整洁"/>
 
 ![version](https://img.shields.io/badge/v2.5.0-111111?style=flat-square)
-![tests](https://img.shields.io/badge/941%20tests-111111?style=flat-square)
+![tests](https://img.shields.io/badge/945%20tests-111111?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy%200%20errors-111111?style=flat-square)
 ![license](https://img.shields.io/badge/MIT-111111?style=flat-square)
 
@@ -37,7 +37,7 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 
 | | |
 |---|---|
-| 自动化测试 | **941** 项（3.12 实测，含界面与 Dify 适配层） |
+| 自动化测试 | **945** 项（3.12 实测，含界面与 Dify 适配层） |
 | 类型检查 | mypy **0** 错误，CI 硬门禁 |
 | 安全审计 | pip-audit 命中 **42 → 0** |
 | 交互性能 | 50,000 行表格，热交互约 **0.2** 秒 |

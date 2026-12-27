@@ -20,7 +20,7 @@
 - **渠道门准备**：新增 `docs/CHANNEL_GATE_PREP.md`（未启动、未公开发布）：前门小件清单、规划 §6
   门槛与待用户拍板项、GoatCounter 现状/度量口径缺口（只装落地页，Demo 无埋点）、启动前检查清单、
   按当前事实改写的渠道文案草稿（修正旧稿「不上传服务器」等错误表述）、真实脏表招募话术与记录模板。
-- 测试：新增 `tests/test_prechannel_clipboard_text.py`（31 项：三类分隔样例集、Markdown 表格、含/无表头、手动分隔符、TXT/TSV 文件、CLI/API/UI，以及 Muse #32 的 P0/P1 资源与解析口径回归）；`.txt/.tsv` 从「不支持」变为支持，`.xls` 仍在读取前拒绝，Dify 插件仍只接受 `.csv/.xlsx`（兼容冻结线不变）。
+- 测试：新增 `tests/test_prechannel_clipboard_text.py`（35 项：三类分隔样例集、Markdown 表格、含/无表头、手动分隔符、TXT/TSV 文件、CLI/API/UI，以及 Muse #32 的 P0/P1 资源与解析口径回归）；`.txt/.tsv` 从「不支持」变为支持，`.xls` 仍在读取前拒绝，Dify 插件仍只接受 `.csv/.xlsx`（兼容冻结线不变）。
 
 ## [Unreleased] — v2.5.1 S0b 安全债 + 隐私口径
 

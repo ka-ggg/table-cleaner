@@ -382,3 +382,75 @@ def test_batch_jobs_support_delimiter_and_header_row_override() -> None:
         CleanOptions(header_row=3),
     )
     assert report2.exported == 1 and report2.items[0].error is None
+
+
+def test_txt_pipe_and_spaces_strict_ragged_rows_error() -> None:
+    # 少于表头列数同样报错（避免多空格空单元格左移/静默补齐）
+    with pytest.raises(TableError) as exc:
+        cleaning.load_table("少列.txt", "a     b     c\n1     2\n".encode(), delimiter="spaces")
+    assert exc.value.code == "csv_ragged_rows"
+    with pytest.raises(TableError) as exc2:
+        cleaning.load_table("少列.txt", "a|b|c\n1|2\n".encode(), delimiter="pipe")
+    assert exc2.value.code == "csv_ragged_rows"
+
+
+def test_cli_batch_xlsx_not_broken_by_delimiter(tmp_path: Path) -> None:
+    from cleaning import cli
+    from openpyxl import Workbook
+
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["a", "b"])
+    sheet.append([1, 2])
+    xlsx = tmp_path / "表格.xlsx"
+    workbook.save(xlsx)
+    out_dir = tmp_path / "out"
+    assert cli.main(["batch", str(xlsx), "--out-dir", str(out_dir), "--delimiter", "spaces"]) == 0
+    assert list(out_dir.glob("*.zip"))
+
+
+def test_api_non_string_delimiter_is_400() -> None:
+    import base64
+    import threading
+
+    from api import http_api
+    from tests.test_v23_api import _submit
+
+    server = http_api.create_server("127.0.0.1", 0)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        status, error = _submit(
+            server,
+            {
+                "filename": "x.txt",
+                "content_base64": base64.b64encode(b"a\tb\n1\t2\n").decode(),
+                "delimiter": 123,
+            },
+        )
+        assert status == 400
+        assert "delimiter" in str(error.get("错误", ""))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_ui_batch_paste_uses_header_row_1_even_if_main_setting_is_2() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=180).run()
+    assert not list(at.exception), list(at.exception)
+    next(widget for widget in at.text_area if widget.label == "粘贴表格文本").set_value(
+        "姓名\t金额\n张三\t10\n李四\t20\n"
+    ).run()
+    header_row_input = next(widget for widget in at.number_input if widget.label == "表头在第几行（默认第 1 行）")
+    header_row_input.set_value(2).run()
+    assert not list(at.exception), list(at.exception)
+    toggle = next(widget for widget in at.toggle if "开启批量" in widget.label)
+    toggle.set_value(True).run()
+    assert not list(at.exception), list(at.exception)
+    next(widget for widget in at.button if widget.label == "生成批量 ZIP").click().run()
+    assert not list(at.exception), list(at.exception)
+    report = at.session_state["批量_结果"]["report"]
+    assert report.exported == 1, [item.error for item in report.items]
+    assert report.items[0].error is None
+    assert report.items[0].rows_before == 2
