@@ -3,6 +3,27 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 版本号规则：修 bug 升末位（2.0.0 → 2.0.1），加功能升中位，不兼容改动升首位。
 
+## [Unreleased] — 门前小件：剪贴板导入 + TXT/TSV 伪表格还原 + 渠道门准备
+
+### 新增
+
+- **剪贴板导入**：上传区新增「没有文件？粘贴表格文本」——从 Excel/WPS 复制区域粘贴，
+  支持「含表头 / 无表头（自动生成 列1…列N）」两路；粘贴内容只在当前页面服务内存中处理。
+- **TXT / TSV / 伪表格还原**：`.txt` / `.tsv` 文件与粘贴文本支持 Tab、竖线 `|`（去掉外层竖线、
+  跳过 Markdown `---` 对齐行）、多空格（2 个及以上空白，单空格保留在单元格内）、逗号、分号；
+  自动按列数一致性识别。
+- **手动改分隔符入口**：文本来源显示「文本分隔符（自动识别不对时手动改）」下拉（自动/Tab/竖线/
+  多空格/逗号/分号），作用于 CSV/TXT/TSV 与粘贴文本；XLSX 忽略；切换分隔符会刷新解析与检查缓存。
+- **入口贯通**：`load_table` 支持 `.txt/.tsv` 与 `delimiter`；新增 `load_pasted_table` /
+  `prepare_pasted_table` / `DELIMITER_LABELS|CODES` / `resolve_delimiter`；`clean_bytes` /
+  `inspect_bytes` / `BatchJob` / CLI `--delimiter` / HTTP API `delimiter` 同步支持。
+- **渠道门准备**：新增 `docs/CHANNEL_GATE_PREP.md`（未启动、未公开发布）：前门小件清单、规划 §6
+  门槛与待用户拍板项、GoatCounter 现状/度量口径缺口（只装落地页，Demo 无埋点）、启动前检查清单、
+  按当前事实改写的渠道文案草稿（修正旧稿「不上传服务器」等错误表述）、真实脏表招募话术与记录模板。
+- 测试：新增 `tests/test_prechannel_clipboard_text.py`（17 项：三类分隔样例集、Markdown 表格、
+  含/无表头、手动分隔符、TXT/TSV 文件、CLI/API/UI）；`.txt/.tsv` 从「不支持」变为支持，
+  `.xls` 仍在读取前拒绝，Dify 插件仍只接受 `.csv/.xlsx`（兼容冻结线不变）。
+
 ## [Unreleased] — v2.5.1 S0b 安全债 + 隐私口径
 
 ### 新增 / 文档

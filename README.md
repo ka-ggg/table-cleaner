@@ -6,14 +6,14 @@
 
 **乱表格，进。干净表格，出。**
 
-为小商家和办公人员而作。上传 CSV 或 XLSX，检查、清洗、导出，一气呵成。
+为小商家和办公人员而作。上传或粘贴表格（CSV / XLSX / TXT / TSV），检查、清洗、导出，一气呵成。
 在线 demo 运行在 **Streamlit Community Cloud**：文件上传会经云端服务器，只在内存中处理、不落盘，无需登录；
 demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（见下文「本地运行」与「数据与隐私」）。
 
 <img src="docs/images/hero.png" width="100%" alt="从混乱到整洁"/>
 
 ![version](https://img.shields.io/badge/v2.5.0-111111?style=flat-square)
-![tests](https://img.shields.io/badge/910%20tests-111111?style=flat-square)
+![tests](https://img.shields.io/badge/927%20tests-111111?style=flat-square)
 ![mypy](https://img.shields.io/badge/mypy%200%20errors-111111?style=flat-square)
 ![license](https://img.shields.io/badge/MIT-111111?style=flat-square)
 
@@ -29,7 +29,7 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 |---|---|---|
 | 空值、重复行、可疑格式，一次全部定位 | 删行、改列、算新列，勾选即生效，删前可预览 | 公式注入防护，文件名自动带时间戳 |
 
-**批量**——多文件、多工作表一次跑完。&ensp;**模板**——常用规则存下来，下次一键还原。&ensp;**三种用法**——网页、命令行、Python API，同一套引擎。
+**批量**——多文件、多工作表一次跑完。&ensp;**模板**——常用规则存下来，下次一键还原。&ensp;**粘贴与 TXT/TSV**——从 Excel/WPS 复制区域直接粘贴（含表头/无表头两路）；TXT/TSV 的 Tab、竖线、多空格伪表格自动还原，误判可手动改分隔符。&ensp;**三种用法**——网页、命令行、Python API，同一套引擎。
 
 <br/>
 
@@ -37,7 +37,7 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 
 | | |
 |---|---|
-| 自动化测试 | **910** 项（3.12 实测，含界面与 Dify 适配层） |
+| 自动化测试 | **927** 项（3.12 实测，含界面与 Dify 适配层） |
 | 类型检查 | mypy **0** 错误，CI 硬门禁 |
 | 安全审计 | pip-audit 命中 **42 → 0** |
 | 交互性能 | 50,000 行表格，热交互约 **0.2** 秒 |
@@ -56,6 +56,8 @@ demo 定位为试用，机密/敏感数据请在自己电脑上本地运行（�
 <br/>
 
 ## 开始使用
+
+支持 CSV / XLSX / TXT / TSV 文件，也可以直接粘贴从 Excel / WPS 复制的表格文本（自动识别 Tab/竖线/多空格，误判可手动改分隔符）。
 
 ```bash
 git clone https://github.com/ka-ggg/table-cleaner.git

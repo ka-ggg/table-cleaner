@@ -174,6 +174,7 @@ class ApiHandler(BaseHTTPRequestHandler):
         except (binascii.Error, ValueError):
             raise ApiError(HTTPStatus.BAD_REQUEST, "content_base64 不是合法的 Base64。") from None
         options = _payload_options(payload)
+        delimiter = _payload_text(payload, "delimiter")
         result = cleaning.clean_bytes(
             filename,
             content,
@@ -182,6 +183,7 @@ class ApiHandler(BaseHTTPRequestHandler):
             formula_mode=str(payload.get("formula_mode", "quote")),
             number_mode=str(payload.get("number_mode", "text")),
             timeout=cleaning.current_limits().timeout_seconds or None,
+            delimiter=delimiter,
         )
         job_id = self._store.put(result)
         self._send_json(

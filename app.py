@@ -470,6 +470,7 @@ def _parse_cached(
     sheet: str | None,
     limits: cleaning.Limits,
     timeout: float | None,
+    delimiter: str = "auto",
 ) -> LoadedTable:
     """解析缓存：同一会话里反复 rerun 不再重复读同一个文件。
 
@@ -486,6 +487,7 @@ def _parse_cached(
         header_row=header_row,
         timeout=timeout,
         limits=limits,
+        delimiter=delimiter,
     )
 
 
@@ -497,11 +499,20 @@ def _parse_upload(
     sheet: str | None,
     limits: cleaning.Limits,
     timeout: float | None,
+    delimiter: str = "auto",
 ) -> LoadedTable:
     """≤ 8 MB 走解析缓存；更大的文件直接读，避免会话里多份大 DataFrame 叠加。"""
     if len(data) > PARSE_CACHE_MAX_BYTES:
-        return load_table(filename, data, sheet=sheet, header_row=header_row, timeout=timeout, limits=limits)
-    return _parse_cached(filename, digest, data, header_row, sheet, limits, timeout)
+        return load_table(
+            filename,
+            data,
+            sheet=sheet,
+            header_row=header_row,
+            timeout=timeout,
+            limits=limits,
+            delimiter=delimiter,
+        )
+    return _parse_cached(filename, digest, data, header_row, sheet, limits, timeout, delimiter)
 
 
 def _file_digest(upload: object, data: bytes) -> str:
@@ -580,7 +591,17 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
     """读取上传文件或样例数据；出错时展示原因并返回 None。"""
     # 不限制选择器类型：让 .txt/.xls 也能选中，由 load_table 给中文提示，
     # 否则只会看到组件自带的英文报错。
-    upload = st.file_uploader(f"上传 CSV 或 XLSX 文件（最大 {limits.max_upload_mb} MB）", key="主文件")
+    upload = st.file_uploader(f"上传 CSV、TSV、TXT 或 XLSX 文件（最大 {limits.max_upload_mb} MB）", key="主文件")
+    if upload is not None and upload.name.lower().endswith(".xlsx"):
+        delimiter_code = "auto"
+    else:
+        delimiter_code = st.selectbox(
+            "文本分隔符（自动识别不对时手动改）",
+            options=list(cleaning.DELIMITER_CODES),
+            format_func=lambda code: cleaning.DELIMITER_LABELS[code],
+            key="文本分隔符",
+        )
+        st.caption("手动分隔符只影响 CSV/TXT/TSV 与粘贴文本；XLSX 忽略。")
     st.caption(
         f"当前上限：单文件 {limits.max_upload_mb} MB · {limits.max_rows:,} 行 · "
         f"{limits.max_cols:,} 列 · {limits.max_cells:,} 单元格 · "
@@ -605,11 +626,32 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
             f"第 {header_row} 行作为列名，上面 {header_row - 1} 行会被忽略；"
             "合并单元格造成的空列名会自动命名为「列3」这类名字。"
         )
+    with st.expander("没有文件？粘贴表格文本（从 Excel / WPS 复制区域）", expanded=False):
+        paste_text = st.text_area("粘贴表格文本", key="粘贴数据", height=120)
+        paste_header_mode = st.radio(
+            "粘贴内容的表头",
+            options=["含表头（第一行作列名）", "无表头（自动生成 列1…列N）"],
+            index=0,
+            key="粘贴表头模式",
+        )
+        paste_has_header = paste_header_mode.startswith("含表头")
+        st.caption(
+            "从 Excel/WPS 选中一块区域复制后粘贴即可；含表头时第一行作为列名，"
+            "无表头时自动生成列1…列N。有上传文件时优先使用上传文件；"
+            "粘贴内容与上传文件一样只在当前页面服务的内存中处理，不保存到磁盘，"
+            "机密数据请本地运行。"
+        )
 
     if upload is not None:
         name = upload.name
         data = upload.getvalue()
-        digest = _file_digest(upload, data)
+        base_digest = _file_digest(upload, data)
+        load_delimiter = "auto" if name.lower().endswith(".xlsx") else delimiter_code
+        digest = (
+            base_digest
+            if load_delimiter == "auto"
+            else hashlib.sha256(f"{base_digest}|{load_delimiter}".encode()).hexdigest()
+        )
         try:
             # 大文件在手机上最容易「感觉卡住」，这里明确告诉用户正在干什么
             with st.spinner("正在读取并预检文件…（大文件需要几秒）"):
@@ -621,6 +663,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
                     None,
                     limits,
                     timeout,
+                    load_delimiter,
                 )
             default = loaded  # 换表失败时退回它，保证页面不会只剩一句报错
             # 多工作表：先按默认表读一次拿到表名清单，用户换表后按所选表重读一次。
@@ -647,6 +690,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
                                 chosen,
                                 limits,
                                 timeout,
+                                load_delimiter,
                             )
                     except TableError as exc:
                         # 换到的表超限/读不了时不能把页面变成「只剩一句报错」：
@@ -664,6 +708,41 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
             # 兜底：内存不足等意外情况也不要直接把 traceback 甩给用户
             st.error("读取失败：文件可能过大或格式异常，请换个小文件或拆分后再试。")
             return None
+    if paste_text.strip():
+        try:
+            prepared_data, prep_notices = cleaning.prepare_pasted_table(
+                paste_text,
+                has_header=bool(paste_has_header),
+                delimiter=delimiter_code,
+            )
+            digest = hashlib.sha256(prepared_data + f"|{bool(paste_has_header)}|{delimiter_code}".encode()).hexdigest()
+            with st.spinner("正在读取粘贴文本…"):
+                loaded = load_table(
+                    "粘贴数据.csv",
+                    prepared_data,
+                    header_row=1,
+                    timeout=timeout,
+                    limits=limits,
+                    delimiter="comma",
+                )
+            # 粘贴文本已经规整成标准逗号 CSV；过滤内部强制逗号产生的「手动分隔符」提示，
+            # 只保留粘贴来源与真实识别/手动选择的分隔符说明。
+            filtered = tuple(item for item in loaded.notice_items if item.code != "text_delimiter_manual")
+            combined_notices = tuple(prep_notices) + filtered
+            loaded = LoadedTable(
+                loaded.df,
+                [item.message for item in combined_notices],
+                loaded.sheet_name,
+                loaded.sheet_names,
+                notice_items=combined_notices,
+            )
+            return "粘贴数据.csv", prepared_data, loaded, digest
+        except TableError as exc:
+            _show_read_error(f"无法读取粘贴内容：{exc}", exc)
+            return None
+        except Exception:
+            st.error("读取粘贴内容失败：请检查粘贴文本是否完整，或改用上传文件。")
+            return None
     if use_demo:
         return (
             "样例数据",
@@ -671,7 +750,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
             LoadedTable(make_sample_df(), ["这是虚构样例数据，不含真实个人信息。"]),
             "demo",
         )
-    st.info("请先上传文件，或打开上面的「样例数据」开关。")
+    st.info("请先上传文件、粘贴表格文本，或打开上面的「样例数据」开关。")
     return None
 
 
@@ -1515,6 +1594,8 @@ def main() -> None:
   只有一张表时不显示选择器。其他工作表不解析，行列/单元格上限也只对选中的这张表生效。
   要**一次处理多张表**，用第 7 步的批量处理，选多张表后下载一个 ZIP。
 - **批量上传多个文件**：第 7 步可一次选多个 CSV/XLSX，每个文件各自清洗，打成一个 ZIP。
+- **输入格式**：上传 CSV/TSV/TXT/XLSX，或在「粘贴表格文本」里粘贴 Excel/WPS 复制的区域（含表头/无表头）；
+  TXT/TSV 支持 Tab、竖线（含 Markdown 表格对齐行）、多个空格、逗号、分号，自动识别不对时可在上方手动选分隔符。
 - **规则模板**：第 8 步把当前规则存成 JSON 下载；下次上传同类表格时上传模板即可一键还原。
   模板只存规则，不存数据。带标题行的 CSV 若默认表头行 1 行列数不一致会先报错、页面停在文件概览前，
   此时模板上传控件不渲染：请先手动把「表头在第几行」改到真正表头行，再上传/套用模板。

@@ -119,12 +119,24 @@ def _build_parser() -> argparse.ArgumentParser:
     clean.add_argument("input", type=Path, help="输入 .csv / .xlsx 文件")
     clean.add_argument("-o", "--output", type=Path, required=True, help="输出文件（扩展名决定格式：.csv / .xlsx）")
     clean.add_argument("--report", type=Path, help="可选：把中文清洗报告写到这个文件")
+    clean.add_argument(
+        "--delimiter",
+        choices=cleaning.DELIMITER_CODES,
+        default="auto",
+        help="文本分隔符（auto/tab/pipe/spaces/comma/semicolon；默认自动识别）",
+    )
     _add_rule_options(clean)
     clean.set_defaults(handler=_cmd_clean)
 
     inspect = sub.add_parser("inspect", help="只检查不清洗，输出问题报告")
     inspect.add_argument("input", type=Path, help="输入 .csv / .xlsx 文件")
     inspect.add_argument("--header-row", type=_positive_int, help="表头在第几行（从 1 开始，默认 1）")
+    inspect.add_argument(
+        "--delimiter",
+        choices=cleaning.DELIMITER_CODES,
+        default="auto",
+        help="文本分隔符（auto/tab/pipe/spaces/comma/semicolon；默认自动识别）",
+    )
     inspect.add_argument("--report", type=Path, help="可选：把中文检查报告写到这个文件")
     inspect.add_argument("--force", action="store_true", help="报告文件已存在时覆盖")
     inspect.set_defaults(handler=_cmd_inspect)
@@ -144,6 +156,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="每个文件的导出格式：csv（默认）/ xlsx",
     )
     _add_rule_options(batch)
+    batch.add_argument(
+        "--delimiter",
+        choices=cleaning.DELIMITER_CODES,
+        default="auto",
+        help="文本分隔符（auto/tab/pipe/spaces/comma/semicolon；默认自动识别）",
+    )
     batch.set_defaults(handler=_cmd_batch)
     return parser
 
@@ -226,7 +244,7 @@ def _options(args: argparse.Namespace) -> cleaning.CleanOptions:
 
 def _output_format(path: Path) -> str:
     suffix = path.suffix.lower()
-    if suffix not in cleaning.ALLOWED_EXTS:
+    if suffix not in (".csv", ".xlsx"):
         raise UsageError(f"输出文件扩展名「{path.suffix or '无'}」不支持；只支持 .csv 和 .xlsx。")
     return suffix.lstrip(".")
 
@@ -257,6 +275,7 @@ def _cmd_clean(args: argparse.Namespace) -> int:
         formula_mode=args.formula_mode,
         number_mode=args.number_mode,
         timeout=cleaning.current_limits().timeout_seconds or None,
+        delimiter=args.delimiter,
     )
     if args.report is not None and args.report.resolve() == args.output.resolve():
         raise UsageError("--report 不能和输出文件用同一个路径。")
@@ -277,6 +296,7 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
         data,
         header_row=args.header_row or 1,
         timeout=cleaning.current_limits().timeout_seconds or None,
+        delimiter=args.delimiter,
     )
     if args.report is not None:
         _write_output(args.report, result.report_text.encode("utf-8"), force=args.force, label="报告文件")
@@ -330,7 +350,9 @@ def _collect_batch_files(inputs: Sequence[Path]) -> list[Path]:
 def _cmd_batch(args: argparse.Namespace) -> int:
     options = _options(args)
     paths = _collect_batch_files(args.input)
-    jobs = [cleaning.BatchJob(path.name, None, _read_file(path, "输入文件")) for path in paths]
+    jobs = [
+        cleaning.BatchJob(path.name, None, _read_file(path, "输入文件"), delimiter=args.delimiter) for path in paths
+    ]
     if args.out_dir.exists() and not args.out_dir.is_dir():
         raise UsageError(f"--out-dir 不是目录：{args.out_dir}")
     try:
