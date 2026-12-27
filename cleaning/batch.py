@@ -82,7 +82,7 @@ def _process_job(
                 len(loaded.df),
                 len(report.df),
                 None,
-                tuple(report.notes),
+                tuple(loaded.notes) + tuple(report.notes),
             ),
             content,
         )

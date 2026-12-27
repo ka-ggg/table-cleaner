@@ -380,7 +380,7 @@ def main() -> int:
     check("隐私段写作「另外四个工具」", "同系列另外四个工具" in text)
     check("隐私段列出图片加水印", "图片加水印" in text)
     check("明确提到上传到服务器", "上传到服务器" in text or "上传到托管服务器" in text)
-    for phrase in ("内存", "不落盘", "会话结束", "本地运行"):
+    for phrase in ("内存", "不落盘", "会话结束", "本地运行", "Streamlit", "云端", "试用", "机密"):
         check(f"隐私措辞包含「{phrase}」", phrase in text)
     self_no_upload = re.search(r"(在线版|table-cleaner|本工具)[^。！？]{0,30}不上传", text, re.IGNORECASE)
     check(
@@ -491,14 +491,14 @@ def main() -> int:
     check("比较表有横向滚动容器", 'class="table-wrap"' in html and "overflow-x:auto" in html)
     check("窄屏导航样式存在", "flex-wrap:wrap" in html and "@media (max-width:640px)" in html)
 
-    # --- 统计钩子（默认关闭） --------------------------------------------
+    # --- 统计钩子（用户 2026-12-26 已批准启用） ---------------------------
     check(
-        "GoatCounter 钩子默认关闭",
-        re.search(r'window\.GOATCOUNTER_CODE\s*=\s*""\s*;', html) is not None,
+        "GoatCounter 钩子已启用为已批准站点代码 ka-ggg",
+        re.search(r'window\.GOATCOUNTER_CODE\s*=\s*"ka-ggg"\s*;', html) is not None,
     )
     check("GoatCounter 脚本地址", "gc.zgo.at/count.js" in html)
-    check("默认不加载外部脚本", not page.external_scripts, str(page.external_scripts))
-    check("有「默认不加载第三方统计脚本」说明", "默认不加载第三方统计脚本" in text)
+    check("未静态加载外部脚本（按需钩子加载）", not page.external_scripts, str(page.external_scripts))
+    check("隐私段说明使用 GoatCounter 且无 cookie", "GoatCounter" in text and "无 cookie" in text)
 
     # --- 输出 -------------------------------------------------------------
     total = len(failures)

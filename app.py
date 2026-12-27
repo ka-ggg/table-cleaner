@@ -130,6 +130,16 @@ _REPORT_TO_DATE_MISSING = re.compile(r"^要转日期的列「(.+?)」不存在�
 _REPORT_RENAME_MISSING = re.compile(r"^要重命名的列「(.+?)」不存在，已忽略。$")
 _REPORT_RENAME_COLLISION = re.compile(r"^列名「(.+?)」已经存在，没有把「(.+?)」改成它。$")
 _COMPUTED_UNUSABLE = ("没有生成", "和已有列重名，已跳过")
+# Markdown 转义：列名/模板名/数据值可能含 ![x](...) 或 HTML，直接拼进 st.markdown/caption
+# 会被当成图片/链接/HTML 渲染；裸 URL 也会被 GFM autolink 变成可点击链接（追踪面）。
+# 转义 . : / 以打断 URL 自动链接（CommonMark 反斜杠转义渲染结果仍是原字符）。
+_MD_ESCAPE_RE = re.compile(r"([\\`*_\[\]()<>!.\:/])")
+
+
+def _md(value: object) -> str:
+    return _MD_ESCAPE_RE.sub(r"\\\1", str(value))
+
+
 # 预览面板只多算用户选中的列；前 5 个值、每个值最多显示 24 个字符。
 _PREVIEW_SAMPLE_SIZE = 5
 _PREVIEW_MAX_CHARS = 24
@@ -261,6 +271,12 @@ def sidebar_settings() -> tuple[cleaning.Limits, float | None]:
             f"单元格 ≤{cells_cap:,}、XLSX 解压 ≤{xlsx_cap} MB、"
             f"超时 ≤{timeout_cap} 秒"
             + ("（部署默认 0 不限时除外）。" if default_timeout == 0 else "。")
+            + (
+                f"注意：env 上传上限 {upload_cap} MB 高于默认硬顶 {HARD_MAX_UPLOAD_MB} MB 时，"
+                "需同步调大 .streamlit/config.toml 的 server.maxUploadSize。"
+                if upload_cap > HARD_MAX_UPLOAD_MB
+                else ""
+            )
             + "只影响本次会话。部署时可用环境变量 "
             "`TABLE_CLEANER_MAX_UPLOAD_MB`、`TABLE_CLEANER_MAX_ROWS`、"
             "`TABLE_CLEANER_MAX_COLS`、`TABLE_CLEANER_MAX_CELLS`、"
@@ -372,6 +388,14 @@ def collect_ineffective_rules(
         issues.append("已勾选「按指定列去重」，但没有选择列")
 
     existing = {str(column) for column in columns}
+    if is_dedupe_checked:
+        missing_dedupe = [str(name) for name in options.dedupe_on if str(name) not in existing]
+        if missing_dedupe:
+            issues.append("按列去重里的列不存在，已忽略：" + "、".join(missing_dedupe))
+    if is_drop_missing_checked:
+        missing_drop = [str(name) for name in options.drop_missing_in if str(name) not in existing]
+        if missing_drop:
+            issues.append("要删除空值行的列不存在，已忽略：" + "、".join(missing_drop))
     # 「列顺序」不在这里直接比对：它用的是改名/计算后的新列名，拿原始列名比会误报。
     # 其余四类用的都是原始（或删列后）列名，先按配置查一遍，再由 report.notes 补上
     # “先删了列、后面又转换/改名”这类只有真正执行时才暴露的跳过。
@@ -547,7 +571,7 @@ LIMIT_HINT = "可在左侧「高级设置」里临时调大上限（只影响本
 
 def _show_read_error(message: str, exc: TableError) -> None:
     """读取失败的中文提示：命中上限时顺带指出「高级设置」入口（不改 cleaning 文案）。"""
-    st.error(message)
+    st.error(_md(message))
     if "上限" in str(exc):
         st.info(LIMIT_HINT)
 
@@ -562,6 +586,10 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
         f"{limits.max_cols:,} 列 · {limits.max_cells:,} 单元格 · "
         f"XLSX 解压后 {limits.max_xlsx_uncompressed_mb} MB。"
         "可在左侧「高级设置」临时调大（只影响本次会话）。"
+    )
+    st.caption(
+        "在线试用（demo）运行在 Streamlit 云端：上传的文件会经过云端服务器，只在内存中处理、不落盘；"
+        "机密数据请克隆到本地运行（步骤见 README「本地运行」）。"
     )
     use_demo = st.toggle("没有文件？用虚构样例数据演示", value=False, key="样例开关")
     # 不传 value：初始值由 session_state 决定（模板可以预设），避免 Streamlit 警告
@@ -610,7 +638,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
                 )
                 if chosen != current:
                     try:
-                        with st.spinner(f"正在读取工作表「{chosen}」…"):
+                        with st.spinner(f"正在读取工作表「{_md(chosen)}」…"):
                             loaded = _parse_upload(
                                 name,
                                 digest,
@@ -661,12 +689,12 @@ def render_recent_template_entry(columns: list[str]) -> None:
     _, notes = cleaning.filter_for_columns(rules, columns)
     with st.container(border=True):
         st.markdown("**套用最近模板**")
-        st.write(f"模板：**{name}**")
-        st.caption(f"规则摘要：{cleaning.summarize_rules(rules)}")
+        st.write(f"模板：**{_md(name)}**")
+        st.caption(f"规则摘要：{_md(cleaning.summarize_rules(rules))}")
         if notes:
             st.caption("模板里有当前文件没有的列；套用时这些规则会被跳过，并在页面上提示。")
         st.caption("只还原规则；不会自动生成下载，请在下方第 5 步确认对比。")
-        if st.button(f"一键套用「{name}」", key="一键套用最近模板"):
+        if st.button(f"一键套用「{_md(name)}」", key="一键套用最近模板"):
             st.session_state["_待应用模板"] = rules
             st.rerun()
 
@@ -803,8 +831,8 @@ def render_conversion_preview(df: pd.DataFrame, ops: ColumnOps, digest: str) -> 
                 if column not in df.columns:
                     continue
                 info = _conversion_preview_info(df, column, kind, digest)
-                st.markdown(f"**{label}「{column}」**")
-                st.caption(_preview_caption(info))
+                st.markdown(f"**{label}「{_md(column)}」**")
+                st.caption(_md(_preview_caption(info)))
                 if info["rows"]:
                     st.dataframe(
                         pd.DataFrame(info["rows"]),
@@ -889,7 +917,7 @@ def show_comparison(
         st.caption(f"计算完成：{rows:,} 行 × {cols:,} 列，用时 {elapsed:.1f} 秒。")
 
     for note in report.notes:
-        st.warning(note)
+        st.warning(_md(note))
     total_deleted = sum(report.steps.values())
     if total_deleted > 0:
         st.warning(f"本次共删 {total_deleted:,} 行。")
@@ -910,12 +938,13 @@ def show_comparison(
         )
         st.caption("列变换不删行，所以不在这张表里；转换失败的单元格会有上面的提示。")
         if show_removed:
-            if len(report.removed):
+            removed_view = cleaning.removed_sample_frame(report.removed, df.columns, options.columns)
+            if len(removed_view):
                 st.write("被删掉的行（最多 5 行，含删除原因）")
-                st.dataframe(report.removed, width="stretch", hide_index=True)
+                st.dataframe(removed_view, width="stretch", hide_index=True)
                 st.caption(
                     "只做样例展示：原始行号已重置，同一行可能先因重复被判、也可能因空值被判，"
-                    "「删除原因」写的是它实际被删在哪一步；列名是清洗时的原始列名。"
+                    "「删除原因」写的是它实际被删在哪一步；列名按最终列名展示，已删除的列不会出现在样例里。"
                 )
             else:
                 st.info("没有删掉任何行，所以没有样例。")
@@ -973,7 +1002,7 @@ def _compute_comparison(
 
 def _show_compute_error(exc: TableError) -> None:
     """清洗失败时的中文提示；不生成任何下载。"""
-    st.error(f"清洗没有完成：{exc}")
+    st.error(f"清洗没有完成：{_md(exc)}")
     st.info(
         "本次没有生成任何下载文件。可以把文件拆小、少勾几张工作表，或在左侧「高级设置 → 处理超时」里调大秒数后再试。"
     )
@@ -1012,7 +1041,9 @@ def show_export(
         is_dedupe_checked=is_dedupe_checked,
     )
     if ineffective:
-        st.warning("以下规则本次没有生效：" + "；".join(ineffective) + "；导出的结果不会包含它们。")
+        st.warning(
+            "以下规则本次没有生效：" + "；".join(_md(issue) for issue in ineffective) + "；导出的结果不会包含它们。"
+        )
     st.caption(
         "下载不会覆盖你上传的原文件；文件只在内存中处理，不保存到服务器。"
         "数据多时生成要几秒，所以点按钮才生成，避免每改一次选项都卡一下。"
@@ -1075,21 +1106,32 @@ def show_export(
                 csv_error = None
             except TableError as exc:
                 csv_bytes, csv_error = None, str(exc)
-            st.session_state["exports"] = {
-                "signature": signature,
-                "csv": csv_bytes,
-                "csv_name": cleaning.timestamped_name(name, "csv"),
-                "csv_error": csv_error,
-                "xlsx": xlsx_bytes,
-                "xlsx_name": cleaning.timestamped_name(name, "xlsx"),
-                "xlsx_error": xlsx_error,
-            }
             if timeout and deadline.expired:
-                # 单次 pandas/openpyxl 调用没法从中间打断，只能在结束时如实提示
-                st.warning(
-                    f"这次生成已经超过设定的 {timeout:g} 秒：大文件的 XLSX 导出很慢，"
-                    "手机端建议改用 CSV 下载，或在左侧「高级设置」调大「处理超时」。"
+                # 与 README 一致：超时视为本次导出失败，不提供下载、不产出半成品
+                timeout_msg = (
+                    f"这次生成已经超过设定的 {timeout:g} 秒，按超时处理：不提供未完成的下载文件。"
+                    "请把文件拆小、少勾工作表，或在左侧「高级设置」调大「处理超时」后重试。"
                 )
+                st.session_state["exports"] = {
+                    "signature": signature,
+                    "csv": None,
+                    "csv_name": cleaning.timestamped_name(name, "csv"),
+                    "csv_error": timeout_msg,
+                    "xlsx": None,
+                    "xlsx_name": cleaning.timestamped_name(name, "xlsx"),
+                    "xlsx_error": timeout_msg,
+                }
+                st.error(timeout_msg)
+            else:
+                st.session_state["exports"] = {
+                    "signature": signature,
+                    "csv": csv_bytes,
+                    "csv_name": cleaning.timestamped_name(name, "csv"),
+                    "csv_error": csv_error,
+                    "xlsx": xlsx_bytes,
+                    "xlsx_name": cleaning.timestamped_name(name, "xlsx"),
+                    "xlsx_error": xlsx_error,
+                }
         exports = st.session_state["exports"]
 
     if exports is not None:
@@ -1142,6 +1184,13 @@ def _upload_size(item: object) -> int:
     return 0
 
 
+def _batch_total_bytes(data: bytes | None, base_jobs: int, batch_file_list: list[object]) -> int:
+    """批量总量字节数：只统计实际会参与处理的主文件；取消勾选全部工作表且没在使用
+    主文件时，不应因主文件大小误拒（Muse 复审 P2-2）。"""
+    main_bytes = len(data) if data is not None and base_jobs > 0 else 0
+    return main_bytes + sum(_upload_size(item) for item in batch_file_list)
+
+
 def _batch_limit_error(job_count: int, total_bytes: int) -> str | None:
     """批量总量硬顶：超限给中文原因并返回 None 之前就停止，不进入逐项处理。"""
     if job_count > BATCH_MAX_JOBS:
@@ -1167,13 +1216,17 @@ def batch_signature(
     只记名字和大小会被「同名同大小换内容」骗过：旧 ZIP 不失效，还能下载上一批数据。
     内容哈希让签名随字节变化；选项变化仍按原逻辑失效。
     """
-    return (
-        tuple((job.source, job.sheet, len(job.data), hashlib.sha256(job.data).hexdigest()) for job in jobs),
-        repr(options),
-        fmt_label,
-        formula_mode,
-        number_mode,
-    )
+    # 多工作表 job 共用同一个 bytes 对象：按 id(data) 缓存摘要，避免 20 表 × 20 MB 每轮重哈希
+    digests: dict[int, str] = {}
+    entries = []
+    for job in jobs:
+        key = id(job.data)
+        digest = digests.get(key)
+        if digest is None:
+            digest = hashlib.sha256(job.data).hexdigest()
+            digests[key] = digest
+        entries.append((job.source, job.sheet, len(job.data), digest))
+    return (tuple(entries), repr(options), fmt_label, formula_mode, number_mode)
 
 
 def show_batch(
@@ -1214,7 +1267,7 @@ def show_batch(
     batch_file_list = list(batch_files or [])
     # 在 getvalue() 把每个文件复制进内存之前先量总量：项数与总字节都有硬顶
     base_jobs = len(chosen_sheets) if multi_sheet else (1 if data is not None else 0)
-    total_bytes = (len(data) if data is not None else 0) + sum(_upload_size(item) for item in batch_file_list)
+    total_bytes = _batch_total_bytes(data, base_jobs, batch_file_list)
     limit_error = _batch_limit_error(base_jobs + len(batch_file_list), total_bytes)
     if limit_error:
         st.error(limit_error)
@@ -1289,7 +1342,7 @@ def show_batch(
     st.dataframe(pd.DataFrame(rows), width="stretch", hide_index=True)
     for item in report.items:
         for note in item.notes:
-            st.caption(f"{item.display}：{note}")
+            st.caption(f"{_md(item.display)}：{_md(note)}")
     if report.zip_bytes is not None:
         st.download_button(
             "下载批量 ZIP",
@@ -1322,7 +1375,7 @@ def show_templates(columns: list[str], ops: ColumnOps, problems: list[str]) -> N
             try:
                 info = cleaning.load_template(uploaded.getvalue())
             except TableError as exc:
-                st.error(f"模板读不了：{exc}")
+                st.error(f"模板读不了：{_md(exc)}")
             else:
                 st.session_state["_最近模板"] = {
                     "名称": info.name or uploaded.name.rsplit(".", 1)[0] or "上传的模板",
@@ -1335,24 +1388,24 @@ def show_templates(columns: list[str], ops: ColumnOps, problems: list[str]) -> N
     tpl_name = st.text_input("模板名称", value="我的清洗规则", key="模板_名称")
     if st.button("保存当前规则为模板", key="模板_保存"):
         if problems:
-            st.error("进阶设置有格式问题，先把下面这些改好再保存：" + "；".join(problems))
+            st.error("进阶设置有格式问题，先把下面这些改好再保存：" + "；".join(_md(problem) for problem in problems))
         else:
             try:
                 template = cleaning.build_template(rules_from_state(ops), name=tpl_name)
             except TableError as exc:
-                st.error(f"这套规则存不下来：{exc}")
+                st.error(f"这套规则存不下来：{_md(exc)}")
             else:
                 saved[template["名称"]] = template
                 st.session_state["_最近模板"] = {"名称": template["名称"], "规则": template["规则"]}
-                st.success(f"已保存模板「{template['名称']}」；下面可以「下载」存到手机或「套用」。")
+                st.success(f"已保存模板「{_md(template['名称'])}」；下面可以「下载」存到手机或「套用」。")
 
     if not saved:
         st.info("还没有保存过模板。勾好规则后点「保存当前规则为模板」。")
         return
     for template_name, template in list(saved.items()):
         title_col, apply_col, download_col = st.columns([2, 1, 1])
-        title_col.markdown(f"**{template_name}**")
-        title_col.caption(cleaning.summarize_rules(template["规则"]))
+        title_col.markdown(f"**{_md(template_name)}**")
+        title_col.caption(_md(cleaning.summarize_rules(template["规则"])))
         if apply_col.button("套用", key=f"模板_套用_{template_name}"):
             st.session_state["_最近模板"] = {"名称": template_name, "规则": template["规则"]}
             st.session_state["_待应用模板"] = template["规则"]
@@ -1391,16 +1444,16 @@ def main() -> None:
 
     template_notes = st.session_state.pop("_模板提示", [])
     for note in template_notes:
-        st.info(note)
+        st.info(_md(note))
     for note in loaded.notes:
-        st.info(note)
+        st.info(_md(note))
 
     st.subheader("1. 文件概览")
     stats = checks["stats"]
     left, right = st.columns(2)
     left.metric("行数", stats["行数"])
     right.metric("列数", stats["列数"])
-    st.caption("列名：" + " ｜ ".join(columns))
+    st.caption("列名：" + " ｜ ".join(_md(column) for column in columns))
     st.write("数据预览（前 10 行）")
     st.dataframe(df.head(10), width="stretch", hide_index=True)
 
@@ -1417,7 +1470,7 @@ def main() -> None:
 
     ops, problems = read_column_ops()
     for problem in problems:
-        st.error(f"进阶设置有格式问题：{problem}")
+        st.error(f"进阶设置有格式问题：{_md(problem)}")
     options = CleanOptions(
         header_row=header_row,
         drop_duplicates=bool(st.session_state.get("规则_删除重复行", False)),
@@ -1463,7 +1516,8 @@ def main() -> None:
   要**一次处理多张表**，用第 7 步的批量处理，选多张表后下载一个 ZIP。
 - **批量上传多个文件**：第 7 步可一次选多个 CSV/XLSX，每个文件各自清洗，打成一个 ZIP。
 - **规则模板**：第 8 步把当前规则存成 JSON 下载；下次上传同类表格时上传模板即可一键还原。
-  模板只存规则，不存数据。
+  模板只存规则，不存数据。带标题行的 CSV 若默认表头行 1 行列数不一致会先报错、页面停在文件概览前，
+  此时模板上传控件不渲染：请先手动把「表头在第几行」改到真正表头行，再上传/套用模板。
 - **按列去重**：第 3 步可勾选「按指定列去重」，再选具体列（如订单号），同列值相同的行只保留第一次出现的行。
   它可以和「删除完全重复的行」同时开：顺序是先删完全重复的行、再按列去重、最后删空值行。
 - **进阶列操作**（第 4 步，全部可选）：改名、删列、把指定列排前面、文本转数字/日期（失败保留原文并提示）、
@@ -1472,9 +1526,9 @@ def main() -> None:
   不会被改成另一个数字；需要时请用文本形式保存这类编号。
 - **转日期的时区**：同一列里带时区和不带时区混写时，整列保留原文并提示（不猜时区、不改日期）；
   同一时区的日期按当地时间的日期处理，时区标记不保留（Excel 不支持时区）。
-- **转日期的识别范围**：只认带完整年月日的写法（如 `2024-05-01`、`2024/5/1`、`2024.5.1`、`20240501`、
-  `2024-05-01 13:00`）；负数、短编号（`00123`、`-5`）、纯时间（`13:00`）和无法解析的写法不会被猜成
-  日期，保留原文并计入「没转成功」提示。
+- **转日期的识别范围**：只认封闭白名单 `YYYY-M-D`、`YYYY/M/D`、`YYYY.M.D`、`YYYYMMDD`（可带时间或时区，
+  如 `2024-05-01 13:00`、`2024-05-02T10:00:00+08:00`）；负数、短编号（`00123`、`-5`）、纯时间（`13:00`）、
+  `05/01/2024`、两位年、`2024-05` 和中文年月日（当前 pandas 不解析）都不会被猜成日期，保留原文并计入「没转成功」提示。
 - **合并单元格**：数据区里的合并单元格会在页面上提示——合并区域只有左上角有值，
   勾「删除指定列中有空值的行」时请留意，别把这类行当空值行删掉。
 - **公式**：XLSX 里的公式读取的是 Excel 缓存的计算结果，导出为数值；没有缓存结果的公式会显示为空。
@@ -1488,6 +1542,7 @@ def main() -> None:
   列数、单元格总数、XLSX 解压上限和超时（硬顶：上传 {HARD_MAX_UPLOAD_MB} MB、行 {HARD_MAX_ROWS:,}、列
   {HARD_MAX_COLS:,}、单元格 {HARD_MAX_CELLS:,}、XLSX 解压 {HARD_MAX_XLSX_MB} MB、超时 {HARD_MAX_TIMEOUT_SECONDS} 秒），
   只影响本次会话，不改默认值；批量一次最多 20 项、总大小 30 MB。
+  导出超过设定超时会按超时处理：整批失败、不提供未完成的下载文件。
   超过 10 万行默认分块清洗并显示进度。
 - **测试**：自动化测试覆盖主要流程，但工具只做通用格式检查，不保证业务数据完全正确——
   重要数据请导出前人工核对。

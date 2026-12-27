@@ -216,7 +216,7 @@ table-cleaner batch ./订单目录 --template 模板.json --out-dir ./清洗结�
 
 本版还提供一个本地 HTTP API 雏形（`table-cleaner-api`），只做提交清洗、取结果、取报告三件事。
 它**没有鉴权**，只适合本机或可信内网，任务只存在内存里；详细说明见 `README.md` 的「API 雏形」和 `API.md`。
-在线 Demo 本版未提供。
+在线 Demo 运行在 Streamlit Community Cloud（仅供试用；数据经云端、纯内存不落盘；机密数据请本地运行，见 README「本地运行」）。
 
 ## 6. 导出文件说明
 

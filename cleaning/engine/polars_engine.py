@@ -639,7 +639,14 @@ def _clean_report_polars(
         deadline.check("行清洗")
 
     removed = df.head(0).assign(删除原因="")
-    return CleanReport(_from_polars(frame, original=out), steps, removed)
+    notice_items = rules._missing_row_rule_notices(set(out.columns), dedupe_on, drop_missing_in)
+    return CleanReport(
+        _from_polars(frame, original=out),
+        steps,
+        removed,
+        tuple(item.message for item in notice_items),
+        notice_items=tuple(notice_items),
+    )
 
 
 # ---------------------------------------------------------------- 类型转换
@@ -1182,7 +1189,15 @@ class PolarsEngine:
             transformed, notes = _apply_transforms_polars(report.df, options.columns, deadline=deadline)
             if deadline is not None:
                 deadline.check("列变换")
-            return CleanReport(transformed, report.steps, report.removed, tuple(notes))
+            # 列变换的 notes 不能覆盖行规则说明（缺失列等）与结构化 notice_items（Muse P1）
+            all_notes = tuple(report.notes) + tuple(notes)
+            return CleanReport(
+                transformed,
+                report.steps,
+                report.removed,
+                all_notes,
+                notice_items=report.notice_items,
+            )
         except TableError:
             raise
         except Exception as exc:

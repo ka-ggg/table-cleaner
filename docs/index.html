@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <title>table-cleaner 表格清洗小工具 — 在线检查、去重、清洗 CSV / Excel</title>
-<meta name="description" content="免费开源的表格清洗工具：上传 CSV / XLSX，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列，最后导出。支持批量和规则模板。在线版文件上传到服务器、只在内存中处理不落盘；敏感数据建议本地运行。">
+<meta name="description" content="免费开源的表格清洗工具：上传 CSV / XLSX，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列，最后导出。支持批量和规则模板。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
 <meta name="keywords" content="在线表格清洗,CSV清洗,Excel去重,数据清洗工具,表格检查,CSV去重">
 <link rel="canonical" href="https://ka-ggg.github.io/table-cleaner/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d1d1f'/%3E%3Cpath d='M14 18h36v7H14zm0 11h36v7H14zm0 11h22v7H14z' fill='%232997ff'/%3E%3C/svg%3E" type="image/svg+xml">
@@ -15,14 +15,14 @@
 <meta property="og:locale" content="zh_CN">
 <meta property="og:url" content="https://ka-ggg.github.io/table-cleaner/">
 <meta property="og:title" content="table-cleaner 表格清洗小工具">
-<meta property="og:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX，免注册。在线版文件会上传到服务器，只在内存中处理、不落盘；敏感数据建议本地运行。">
+<meta property="og:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX，免注册。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
 <meta property="og:image" content="https://ka-ggg.github.io/table-cleaner/images/hero.png">
 <meta property="og:image:alt" content="table-cleaner：从混乱到整洁">
 <meta property="og:image:width" content="2352">
 <meta property="og:image:height" content="1008">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="table-cleaner 表格清洗小工具">
-<meta name="twitter:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX，免注册。在线版文件会上传到服务器，只在内存中处理、不落盘；敏感数据建议本地运行。">
+<meta name="twitter:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX，免注册。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
 <meta name="twitter:image" content="https://ka-ggg.github.io/table-cleaner/images/hero.png">
 <meta name="twitter:image:alt" content="table-cleaner：从混乱到整洁">
 <script type="application/ld+json">
@@ -33,7 +33,7 @@
       "@type": "SoftwareApplication",
       "name": "table-cleaner 表格清洗小工具",
       "url": "https://ka-ggg.github.io/table-cleaner/",
-      "description": "免费开源的表格清洗工具：上传 CSV / XLSX，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列并导出；支持批量、规则模板、命令行与 Python API。在线版文件会上传到服务器，只在内存中处理、不落盘；敏感数据建议本地运行。",
+      "description": "免费开源的表格清洗工具：上传 CSV / XLSX，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列并导出；支持批量、规则模板、命令行与 Python API。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。",
       "applicationCategory": "BusinessApplication",
       "operatingSystem": "Web",
       "softwareVersion": "2.5.0",
@@ -165,7 +165,7 @@
       <a class="ghost" href="https://github.com/ka-ggg/table-cleaner">GitHub 源码</a>
     </div>
     <p class="note" style="font-size:14px;color:#d6d6da">免费 · 免注册 · 删改前先预览计数 · 批量和模板不收费</p>
-    <p class="note">先说清：在线版的文件会上传到服务器，在内存里处理、不写磁盘，会话结束就释放。敏感数据别传，克隆下来本地跑，见<a href="#privacy" style="color:#2997ff;text-decoration:none">隐私说明</a>。</p>
+    <p class="note">先说清：在线 demo 跑在 Streamlit Community Cloud，文件会经云端服务器、只在内存里处理、不写磁盘，会话结束释放；demo 仅供试用，机密数据请克隆到本地运行（步骤见 <a href="https://github.com/ka-ggg/table-cleaner#本地运行" style="color:#2997ff;text-decoration:none">README「本地运行」</a>，也见<a href="#privacy" style="color:#2997ff;text-decoration:none">隐私说明</a>）。首次打开或长时间无访问后，Streamlit 冷启动可能需要等几秒到十几秒。</p>
   </header>
 
   <img class="hero" src="images/hero.png" alt="从混乱到整洁">
@@ -273,8 +273,8 @@
   <section id="privacy">
     <h2>数据去哪了</h2>
     <div class="privacy">
-      <p><strong>在线版是服务端处理，这一点不含糊。</strong>文件上传到托管服务器，只在内存里清洗，不写入磁盘，会话结束释放。没有账号，也不存你的文件。</p>
-      <p>但「不落盘」不等于「没离开你的电脑」。工资表、客户名单这类敏感数据，建议本地运行：<code>git clone</code> 后 <code>streamlit run app.py</code>，全程不出本机。步骤在 <a href="https://github.com/ka-ggg/table-cleaner">GitHub 仓库</a> 里。</p>
+      <p><strong>在线 demo 是服务端处理，运行在 Streamlit Community Cloud。</strong>文件上传会经云端服务器，只在内存里清洗，不写入磁盘，会话结束释放。没有账号，也不存你的文件；demo 定位为试用。</p>
+      <p>但「不落盘」不等于「没离开你的电脑」。工资表、客户名单这类机密/敏感数据，请本地运行：<code>git clone</code> 后 <code>streamlit run app.py</code>（完整步骤见 <a href="https://github.com/ka-ggg/table-cleaner#本地运行">README「本地运行」</a>），全程不出本机。</p>
       <p>同系列另外四个工具（拆分/合并、证件照换底色、图片压缩、图片加水印）是纯前端的，文件不上传。这一页把区别写明，免得混为一谈。</p>
       <p>本页使用 GoatCounter 访问统计（无 cookie，只记页面访问，不碰你的文件）。</p>
     </div>

@@ -264,6 +264,34 @@ def _drop_missing_rows(
     return pd.concat(kept) if kept else frame.head(0)
 
 
+def _missing_row_rule_notices(
+    all_columns: set[object],
+    dedupe_on: list[str] | None,
+    drop_missing_in: list[str] | None,
+) -> list[Notice]:
+    """行规则里指定了不存在的列时给结构化说明；pandas 与 Polars 引擎共用。"""
+    notices: list[Notice] = []
+    missing_dedupe = [col for col in (dedupe_on or []) if col not in all_columns]
+    if missing_dedupe:
+        notices.append(
+            Notice(
+                "column_missing_dedupe",
+                f"要按列去重的列不存在，已忽略：{'、'.join(missing_dedupe)}。",
+                {"columns": missing_dedupe},
+            )
+        )
+    missing_drop = [col for col in (drop_missing_in or []) if col not in all_columns]
+    if missing_drop:
+        notices.append(
+            Notice(
+                "column_missing_drop_missing",
+                f"要删除空值行的列不存在，已忽略：{'、'.join(missing_drop)}。",
+                {"columns": missing_drop},
+            )
+        )
+    return notices
+
+
 def clean_report(
     df: pd.DataFrame,
     drop_duplicates: bool = False,
@@ -285,26 +313,7 @@ def clean_report(
     chunk_rows 显式传入时强制分块（测试用小块验证分块结果与整表一致）。
     """
     out = df.reset_index(drop=True)  # 原始行号唯一，后面用它定位被删掉的行
-    all_columns = set(out.columns)
-    notice_items: list[Notice] = []
-    missing_dedupe = [col for col in (dedupe_on or []) if col not in all_columns]
-    if missing_dedupe:
-        notice_items.append(
-            Notice(
-                "column_missing_dedupe",
-                f"要按列去重的列不存在，已忽略：{'、'.join(missing_dedupe)}。",
-                {"columns": missing_dedupe},
-            )
-        )
-    missing_drop = [col for col in (drop_missing_in or []) if col not in all_columns]
-    if missing_drop:
-        notice_items.append(
-            Notice(
-                "column_missing_drop_missing",
-                f"要删除空值行的列不存在，已忽略：{'、'.join(missing_drop)}。",
-                {"columns": missing_drop},
-            )
-        )
+    notice_items = _missing_row_rule_notices(set(out.columns), dedupe_on, drop_missing_in)
     steps: dict[str, int] = {}
     samples: list[pd.DataFrame] = []
     left = sample
@@ -344,7 +353,13 @@ def clean_report(
         progress(len(out), len(out))
 
     removed = pd.concat(samples) if samples else df.head(0).assign(删除原因="")
-    return CleanReport(out.reset_index(drop=True), steps, removed, notice_items=tuple(notice_items))
+    return CleanReport(
+        out.reset_index(drop=True),
+        steps,
+        removed,
+        tuple(item.message for item in notice_items),
+        notice_items=tuple(notice_items),
+    )
 
 
 # ---------------------------------------------------------------- 公式判断
