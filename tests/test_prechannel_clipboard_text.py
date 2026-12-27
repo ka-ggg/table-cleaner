@@ -206,3 +206,179 @@ def test_ui_paste_pipe_and_manual_delimiter_override() -> None:
     frames = [frame.value for frame in at.dataframe]
     assert not any(list(frame.columns) == ["姓名", "金额", "备注"] for frame in frames)
     assert any(any("|" in str(col) for col in frame.columns) for frame in frames)
+
+
+def test_txt_normalization_preserves_header_row_index_with_blank_lines() -> None:
+    spaced = "销售报告\n\n姓名    金额\n张三    10\n李四    20\n"
+    result = cleaning.load_table("带标题.txt", spaced.encode(), header_row=2, delimiter="spaces")
+    assert list(result.df.columns) == ["姓名", "金额"]
+    assert result.df["姓名"].tolist() == ["张三", "李四"]
+    piped = "销售报告\n| 姓名 | 金额 |\n| --- | --- |\n| 张三 | 10 |\n| 李四 | 20 |\n"
+    result2 = cleaning.load_table("带标题.txt", piped.encode(), header_row=2, delimiter="pipe")
+    assert list(result2.df.columns) == ["姓名", "金额"]
+    assert result2.df["姓名"].tolist() == ["张三", "李四"]
+
+
+def test_ui_tsv_upload_shows_delimiter_selector_and_parsed_columns() -> None:
+    at = AppTest.from_file(str(PROJECT_ROOT / "app.py"), default_timeout=180).run()
+    assert not list(at.exception), list(at.exception)
+    at.get("file_uploader")[0].upload("表格.tsv", TAB_TEXT.encode(), "text/tab-separated-values").run()
+    assert not list(at.exception), list(at.exception)
+    assert any(widget.label == "文本分隔符（自动识别不对时手动改）" for widget in at.selectbox)
+    frames = [frame.value for frame in at.dataframe]
+    preview = next(frame for frame in frames if list(frame.columns) == ["姓名", "金额", "备注"])
+    assert preview["姓名"].tolist() == ["张三", "李四"]
+    # 手动切到多空格：Tab 文本应变成单列，证明入口生效
+    delimiter_select = next(widget for widget in at.selectbox if widget.label == "文本分隔符（自动识别不对时手动改）")
+    delimiter_select.select("spaces").run()
+    assert not list(at.exception), list(at.exception)
+    frames = [frame.value for frame in at.dataframe]
+    assert not any(list(frame.columns) == ["姓名", "金额", "备注"] for frame in frames)
+
+
+# ---------------------------------------------------------------- P0/P1 安全与语义回归（Muse #32）
+
+
+def _tight_limits(**overrides):
+    base = {
+        "max_upload_bytes": 1024,
+        "max_rows": 10,
+        "max_cols": 5,
+        "max_cells": 30,
+        "max_xlsx_uncompressed_bytes": 1024,
+        "timeout_seconds": 60,
+    }
+    base.update(overrides)
+    return cleaning.Limits(**base)
+
+
+def test_paste_rejects_oversize_bytes_before_parsing() -> None:
+    text = "a\tb\n" * 100
+    with pytest.raises(TableError) as exc:
+        cleaning.prepare_pasted_table(text, limits=_tight_limits(max_upload_bytes=20))
+    assert exc.value.code == "file_too_large"
+
+
+def test_paste_enforces_rows_cols_cells_and_cell_chars() -> None:
+    with pytest.raises(TableError) as exc:
+        cleaning.prepare_pasted_table("a\tb\n" + "1\t2\n" * 12, limits=_tight_limits(max_rows=5))
+    assert exc.value.code == "limit_rows"
+    with pytest.raises(TableError) as exc2:
+        cleaning.prepare_pasted_table("a\tb\tc\td\te\tf\n1\t2\t3\t4\t5\t6\n", limits=_tight_limits(max_cols=4))
+    assert exc2.value.code == "limit_cols"
+    with pytest.raises(TableError) as exc3:
+        cleaning.prepare_pasted_table(
+            "a\tb\tc\nd\te\tf\n" + "1\t2\t3\n" * 3,
+            limits=_tight_limits(max_rows=10, max_cols=5, max_cells=10),
+        )
+    assert exc3.value.code == "limit_cells"
+
+
+def test_paste_wide_first_row_does_not_amplify_via_padding(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 首行极宽 + 大量窄行：必须在列上限/补齐前早停，不构造 行×列 补齐矩阵
+    wide = "\t".join("c" for _ in range(20))
+    text = wide + "\n" + ("x\n" * 100)
+    with pytest.raises(TableError) as exc:
+        cleaning.prepare_pasted_table(text, delimiter="tab", limits=_tight_limits(max_cols=5, max_rows=1000))
+    assert exc.value.code == "limit_cols"
+
+    monkeypatch.setattr(cleaning, "MAX_CELL_CHARS", 5)
+    with pytest.raises(TableError) as exc2:
+        cleaning.prepare_pasted_table("abcdef\tx\n1\t2\n", limits=_tight_limits())
+    assert exc2.value.code == "cell_too_large"
+
+
+def test_pipe_and_spaces_txt_also_enforce_limits_early() -> None:
+    many = "\n".join(["a  b"] * 20)
+    with pytest.raises(TableError) as exc:
+        cleaning.load_table("多行.txt", many.encode(), delimiter="spaces", limits=_tight_limits(max_rows=5))
+    assert exc.value.code == "limit_rows"
+    wide = "  ".join("c" for _ in range(8))
+    with pytest.raises(TableError) as exc2:
+        cleaning.load_table(
+            "宽行.txt", (wide + "\n1  2\n").encode(), delimiter="spaces", limits=_tight_limits(max_cols=4)
+        )
+    assert exc2.value.code == "limit_cols"
+
+
+def test_paste_leading_blank_line_and_fullwidth_space_semantics() -> None:
+    # 首行空行跳过，真实表头不能被吞（与 CSV/TXT 一致）
+    result = cleaning.load_pasted_table("\n姓名\t金额\n张三\t10\n")
+    assert list(result.df.columns) == ["姓名", "金额"]
+    assert result.df["姓名"].tolist() == ["张三"]
+    # 全角空格行不是空白行（S0a 口径）：作为单列表头，后续两列数据行列数不一致必须报错
+    with pytest.raises(TableError) as exc:
+        cleaning.load_pasted_table("\u3000\n姓名\t金额\n张三\t10\n")
+    assert exc.value.code == "csv_ragged_rows"
+    # TXT 空格/竖线路径同样保留全角空格行，不静默跳过
+    with pytest.raises(TableError) as exc2:
+        cleaning.load_table("全角.txt", "\u3000\n姓名    金额\n张三    10\n".encode(), delimiter="spaces")
+    assert exc2.value.code == "csv_ragged_rows"
+
+
+def test_paste_ragged_rows_error_both_directions() -> None:
+    for text in ("a\tb\n1\t2\t3\n", "a\tb\tc\n1\t2\n"):
+        with pytest.raises(TableError) as exc:
+            cleaning.load_pasted_table(text)
+        assert exc.value.code == "csv_ragged_rows"
+        assert "行列数不一致" in str(exc.value)
+
+
+def test_paste_unclosed_quote_and_oversized_field_errors() -> None:
+    with pytest.raises(TableError) as exc:
+        cleaning.load_pasted_table('a\tb\n"1\t2\n')
+    assert exc.value.code == "text_parse_error"
+    # 超过 csv 模块 131072 字段上限时映射为单格上限错误，而不是误报「引号问题」
+    huge = "x" * 140_000
+    with pytest.raises(TableError) as exc2:
+        cleaning.load_pasted_table(f"a\tb\n1\t{huge}\n")
+    assert exc2.value.code == "cell_too_large"
+
+
+def test_auto_detect_markdown_aligned_pipe_with_title() -> None:
+    text = "销售报告\n| 姓名   | 金额   | 备注   |\n| --- | --- | --- |\n| 张三   | 10    | 正常   |\n"
+    result = cleaning.load_table("报告.txt", text.encode(), header_row=2)
+    assert list(result.df.columns) == ["姓名", "金额", "备注"]
+    assert result.df.to_dict("records") == [{"姓名": "张三", "金额": "10", "备注": "正常"}]
+
+
+def test_markdown_escaped_pipe_and_single_column_separator() -> None:
+    text = "| 姓名 | 备注 |\n| --- | --- |\n| 张三 | a \\| b |\n"
+    result = cleaning.load_pasted_table(text)
+    assert list(result.df.columns) == ["姓名", "备注"]
+    assert result.df.iloc[0]["备注"] == "a | b"
+    single = "| 姓名 |\n| --- |\n| 张三 |\n"
+    result2 = cleaning.load_pasted_table(single)
+    assert list(result2.df.columns) == ["姓名"]
+    assert result2.df["姓名"].tolist() == ["张三"]
+
+
+def test_paste_bom_and_delimiter_aliases() -> None:
+    result = cleaning.load_pasted_table("\ufeff姓名\t金额\n张三\t10\n")
+    assert list(result.df.columns) == ["姓名", "金额"]
+    assert cleaning.resolve_delimiter("\t") == "tab"
+    assert cleaning.resolve_delimiter(" ") == "spaces"
+    assert cleaning.resolve_delimiter("") == "auto"
+    assert cleaning.resolve_delimiter("|") == "pipe"
+
+
+def test_utf16_txt_gets_clear_message() -> None:
+    with pytest.raises(TableError) as exc:
+        cleaning.load_table("utf16.txt", "姓名\t金额\n张三\t10\n".encode("utf-16"))
+    assert exc.value.code == "csv_binary"
+    assert "UTF-16" in str(exc.value)
+
+
+def test_batch_jobs_support_delimiter_and_header_row_override() -> None:
+    pipe_data = PIPE_TEXT.encode()
+    report = cleaning.run_batch(
+        [cleaning.BatchJob("表格.txt", None, pipe_data, delimiter="pipe")],
+        CleanOptions(),
+    )
+    assert report.exported == 1 and report.zip_bytes
+    paste_data, _ = cleaning.prepare_pasted_table("姓名\t金额\n张三\t10\n")
+    report2 = cleaning.run_batch(
+        [cleaning.BatchJob("粘贴数据.csv", None, paste_data, delimiter="comma", header_row=1)],
+        CleanOptions(header_row=3),
+    )
+    assert report2.exported == 1 and report2.items[0].error is None

@@ -13,16 +13,14 @@
   跳过 Markdown `---` 对齐行）、多空格（2 个及以上空白，单空格保留在单元格内）、逗号、分号；
   自动按列数一致性识别。
 - **手动改分隔符入口**：文本来源显示「文本分隔符（自动识别不对时手动改）」下拉（自动/Tab/竖线/
-  多空格/逗号/分号），作用于 CSV/TXT/TSV 与粘贴文本；XLSX 忽略；切换分隔符会刷新解析与检查缓存。
+  多空格/逗号/分号），作用于 CSV/TXT/TSV 与粘贴文本；XLSX 不接受分隔符参数（界面不发送，API 显式传非 auto 会报 invalid_delimiter）；切换分隔符会刷新解析与检查缓存。
 - **入口贯通**：`load_table` 支持 `.txt/.tsv` 与 `delimiter`；新增 `load_pasted_table` /
   `prepare_pasted_table` / `DELIMITER_LABELS|CODES` / `resolve_delimiter`；`clean_bytes` /
   `inspect_bytes` / `BatchJob` / CLI `--delimiter` / HTTP API `delimiter` 同步支持。
 - **渠道门准备**：新增 `docs/CHANNEL_GATE_PREP.md`（未启动、未公开发布）：前门小件清单、规划 §6
   门槛与待用户拍板项、GoatCounter 现状/度量口径缺口（只装落地页，Demo 无埋点）、启动前检查清单、
   按当前事实改写的渠道文案草稿（修正旧稿「不上传服务器」等错误表述）、真实脏表招募话术与记录模板。
-- 测试：新增 `tests/test_prechannel_clipboard_text.py`（17 项：三类分隔样例集、Markdown 表格、
-  含/无表头、手动分隔符、TXT/TSV 文件、CLI/API/UI）；`.txt/.tsv` 从「不支持」变为支持，
-  `.xls` 仍在读取前拒绝，Dify 插件仍只接受 `.csv/.xlsx`（兼容冻结线不变）。
+- 测试：新增 `tests/test_prechannel_clipboard_text.py`（31 项：三类分隔样例集、Markdown 表格、含/无表头、手动分隔符、TXT/TSV 文件、CLI/API/UI，以及 Muse #32 的 P0/P1 资源与解析口径回归）；`.txt/.tsv` 从「不支持」变为支持，`.xls` 仍在读取前拒绝，Dify 插件仍只接受 `.csv/.xlsx`（兼容冻结线不变）。
 
 ## [Unreleased] — v2.5.1 S0b 安全债 + 隐私口径
 

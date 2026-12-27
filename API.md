@@ -158,7 +158,7 @@ HTTP 入口不在 `__all__` 内，通过 `python -m api.http_api` 或 console sc
 
 | 方法与路径 | 作用 |
 | --- | --- |
-| `POST /api/jobs` | 提交一次清洗；JSON 字段：`filename`、`content_base64`、可选 `template`（模板对象）或 `rules`（规则对象）、`export_format`、`formula_mode`、`number_mode` |
+| `POST /api/jobs` | 提交一次清洗；JSON 字段：`filename`（.csv/.tsv/.txt/.xlsx）、`content_base64`、可选 `delimiter`（auto/tab/pipe/spaces/comma/semicolon，仅文本文件）、`template`（模板对象）或 `rules`（规则对象）、`export_format`、`formula_mode`、`number_mode` |
 | `GET /api/jobs/{id}/result` | 取清洗后的结果文件 |
 | `GET /api/jobs/{id}/report` | 取中文清洗报告与步骤/说明（JSON） |
 

@@ -116,7 +116,7 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True, metavar="子命令")
 
     clean = sub.add_parser("clean", help="按模板/开关清洗单个文件并导出")
-    clean.add_argument("input", type=Path, help="输入 .csv / .xlsx 文件")
+    clean.add_argument("input", type=Path, help="输入 .csv / .tsv / .txt / .xlsx 文件")
     clean.add_argument("-o", "--output", type=Path, required=True, help="输出文件（扩展名决定格式：.csv / .xlsx）")
     clean.add_argument("--report", type=Path, help="可选：把中文清洗报告写到这个文件")
     clean.add_argument(
@@ -129,7 +129,7 @@ def _build_parser() -> argparse.ArgumentParser:
     clean.set_defaults(handler=_cmd_clean)
 
     inspect = sub.add_parser("inspect", help="只检查不清洗，输出问题报告")
-    inspect.add_argument("input", type=Path, help="输入 .csv / .xlsx 文件")
+    inspect.add_argument("input", type=Path, help="输入 .csv / .tsv / .txt / .xlsx 文件")
     inspect.add_argument("--header-row", type=_positive_int, help="表头在第几行（从 1 开始，默认 1）")
     inspect.add_argument(
         "--delimiter",
@@ -147,7 +147,9 @@ def _build_parser() -> argparse.ArgumentParser:
     template.set_defaults(handler=_cmd_template)
 
     batch = sub.add_parser("batch", help="按同一模板批量清洗目录/多个文件")
-    batch.add_argument("input", nargs="+", type=Path, help="输入目录，或一个/多个 .csv/.xlsx 文件")
+    batch.add_argument(
+        "input", nargs="+", type=Path, help="输入目录（会纳入其中的 .csv/.tsv/.txt/.xlsx），或一个/多个文件"
+    )
     batch.add_argument("--out-dir", type=Path, required=True, help="输出目录（不存在会自动创建）")
     batch.add_argument(
         "--export-format",
@@ -351,7 +353,13 @@ def _cmd_batch(args: argparse.Namespace) -> int:
     options = _options(args)
     paths = _collect_batch_files(args.input)
     jobs = [
-        cleaning.BatchJob(path.name, None, _read_file(path, "输入文件"), delimiter=args.delimiter) for path in paths
+        cleaning.BatchJob(
+            path.name,
+            None,
+            _read_file(path, "输入文件"),
+            delimiter=None if path.name.lower().endswith(".xlsx") else args.delimiter,
+        )
+        for path in paths
     ]
     if args.out_dir.exists() and not args.out_dir.is_dir():
         raise UsageError(f"--out-dir 不是目录：{args.out_dir}")

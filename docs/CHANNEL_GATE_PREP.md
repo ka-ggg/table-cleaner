@@ -10,12 +10,12 @@
 ## 1. 本 PR 已完成的前门小件（§11.2）
 
 - **剪贴板导入**：上传区下方「没有文件？粘贴表格文本」——从 Excel/WPS 复制区域粘贴，
-  支持「含表头 / 无表头（自动生成 列1…列N）」两路；粘贴内容与上传文件一样只在当前页面
-  服务内存中处理，不落盘。
+  支持「含表头 / 无表头（自动生成 列1…列N）」两路；粘贴内容与上传文件一样会发送到 Streamlit 云端当前页面
+  服务，只在内存中处理、不落盘；机密数据请本地运行。
 - **TXT / TSV / 伪表格还原**：`.txt` / `.tsv` 与粘贴文本支持 Tab、竖线 `|`（含 Markdown
   表格外层竖线与 `---` 对齐行）、多个空格、逗号、分号；自动识别。
 - **手动改分隔符入口**：文本来源旁有「文本分隔符（自动识别不对时手动改）」下拉，
-  可选自动/Tab/竖线/多空格/逗号/分号，作用于 CSV/TXT/TSV 与粘贴文本；XLSX 忽略。
+  可选自动/Tab/竖线/多空格/逗号/分号，作用于 CSV/TXT/TSV 与粘贴文本；XLSX 界面不提供分隔符选择，API/CLI 显式传非 auto 会报错（不接受分隔符）。
 - **CLI / API / 批量**：`load_table` / `inspect_bytes` / `clean_bytes` / CLI `--delimiter` /
   HTTP API `delimiter` / `BatchJob.delimiter` 同步支持；`load_pasted_table` 供程序化导入粘贴文本。
 - 回归：`tests/test_prechannel_clipboard_text.py`（17 项）覆盖 TAB/竖线/多空格/逗号样例集、

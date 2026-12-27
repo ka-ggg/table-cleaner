@@ -182,7 +182,7 @@ def load_pasted_table(
 ) -> LoadedTable:
     """读取剪贴板/粘贴文本；``has_header=False`` 时自动用 列1…列N 作表头。"""
     lim = limits or current_limits()
-    data, prep_notices = prepare_pasted_table(text, has_header=has_header, delimiter=delimiter)
+    data, prep_notices = prepare_pasted_table(text, has_header=has_header, delimiter=delimiter, limits=lim)
     if len(data) > lim.max_upload_bytes:
         size_mb = len(data) / 1024 / 1024
         raise TableError(
@@ -340,6 +340,7 @@ def _scan_csv_shape(
     deadline: Deadline | None = None,
     *,
     text: str | None = None,
+    strict_width: bool = False,
 ) -> tuple[int, int, tuple[int, int, int] | None] | None:
     """一次流式扫描得到（数据行数, 最大列数, 参差信息或 None）；样本不足返回 None。
 
@@ -369,7 +370,7 @@ def _scan_csv_shape(
                 header_cols = max(fields, 1)
             continue
         data_row += 1
-        if ragged is None and fields > header_cols:
+        if ragged is None and (fields > header_cols or (strict_width and fields != header_cols)):
             ragged = (data_row, fields, header_cols)
         if total > stop_after:
             break  # 早停：已足够判定行数超限
@@ -431,9 +432,15 @@ def _read_csv(
     extra_notices: Sequence[Notice] = (),
     canonical_delimiter: bool = False,
 ) -> LoadedTable:
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise TableError(
+            "文件是 UTF-16 编码，当前不支持；请用记事本/Excel 另存为 UTF-8 或「CSV UTF-8」后再上传。",
+            code="csv_binary",
+        )
     if b"\x00" in data:
         raise TableError(
-            "文件里有二进制内容或使用了不支持的编码，无法按文本读取；请用 Excel 另存为「CSV UTF-8」后重试。",
+            "文件里有二进制内容或使用了不支持的编码（如 UTF-16），无法按文本读取；"
+            "请用 Excel/记事本另存为「CSV UTF-8」后重试。",
             code="csv_binary",
         )
     notices: list[Notice] = list(extra_notices)
@@ -473,6 +480,8 @@ def _read_csv(
             text,
             resolved_delimiter if resolved_delimiter != "auto" else "auto",
             default=default_delimiter,
+            limits=limits,
+            max_lines=limits.max_rows + header_row + 2,
         )
         notices.extend(norm_notices)
         delimiter = char
@@ -491,16 +500,33 @@ def _read_csv(
     else:
         delimiter = _detect_delimiter(text)
     # 一次流式扫描同时做形状预检与参差检查；超限/参差都不进入 pandas
-    scan = _scan_csv_shape(data, encoding, delimiter, header_row, limits, deadline, text=text)
+    scan = _scan_csv_shape(
+        data,
+        encoding,
+        delimiter,
+        header_row,
+        limits,
+        deadline,
+        text=text,
+        strict_width=text_mode,
+    )
     if scan is not None:
         rows, cols, ragged = scan
         check_shape_limits(rows, cols, "文件", limits=limits)
         if ragged is not None:
             data_row, field_count, header_cols = ragged
+            if field_count > header_cols:
+                tail = (
+                    "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
+                    "如果本来就该多一列，请先补上表头再上传；如果文件开头有标题行，请把表头行改成真正的表头所在行。"
+                )
+            else:
+                tail = (
+                    "继续读取会把列错位或按空值补齐，已停止。请检查该行是否有漏写的分隔符/引号；"
+                    "如果文件开头有标题行，请把表头行改成真正的表头所在行。"
+                )
             raise TableError(
-                f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。"
-                "继续读取会把数据错位或丢掉多出的列，已停止。请检查该行是否有漏写的引号或多余的分隔符；"
-                "如果本来就该多一列，请先补上表头再上传；如果文件开头有标题行，请把表头行改成真正的表头所在行。",
+                f"CSV 的行列数不一致：表头有 {header_cols} 列，但第 {data_row} 条数据有 {field_count} 个字段。{tail}",
                 code="csv_ragged_rows",
                 params={"row": data_row, "cols": field_count, "header_cols": header_cols},
             )

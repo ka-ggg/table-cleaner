@@ -601,7 +601,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
             format_func=lambda code: cleaning.DELIMITER_LABELS[code],
             key="文本分隔符",
         )
-        st.caption("手动分隔符只影响 CSV/TXT/TSV 与粘贴文本；XLSX 忽略。")
+        st.caption("手动分隔符只影响 CSV/TXT/TSV 与粘贴文本；XLSX 不使用分隔符。")
     st.caption(
         f"当前上限：单文件 {limits.max_upload_mb} MB · {limits.max_rows:,} 行 · "
         f"{limits.max_cols:,} 列 · {limits.max_cells:,} 单元格 · "
@@ -627,7 +627,12 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
             "合并单元格造成的空列名会自动命名为「列3」这类名字。"
         )
     with st.expander("没有文件？粘贴表格文本（从 Excel / WPS 复制区域）", expanded=False):
-        paste_text = st.text_area("粘贴表格文本", key="粘贴数据", height=120)
+        paste_text = st.text_area(
+            "粘贴表格文本",
+            key="粘贴数据",
+            height=120,
+            max_chars=int(limits.max_upload_bytes),
+        )
         paste_header_mode = st.radio(
             "粘贴内容的表头",
             options=["含表头（第一行作列名）", "无表头（自动生成 列1…列N）"],
@@ -637,9 +642,9 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
         paste_has_header = paste_header_mode.startswith("含表头")
         st.caption(
             "从 Excel/WPS 选中一块区域复制后粘贴即可；含表头时第一行作为列名，"
-            "无表头时自动生成列1…列N。有上传文件时优先使用上传文件；"
-            "粘贴内容与上传文件一样只在当前页面服务的内存中处理，不保存到磁盘，"
-            "机密数据请本地运行。"
+            "无表头时自动生成列1…列N。有上传文件时优先使用上传文件。"
+            "粘贴内容与上传文件一样会发送到 Streamlit 云端当前页面服务，只在内存中处理、不落盘；"
+            "机密数据请本地运行（步骤见 README「本地运行」）。"
         )
 
     if upload is not None:
@@ -714,6 +719,7 @@ def get_source(limits: cleaning.Limits, timeout: float | None) -> tuple[str, byt
                 paste_text,
                 has_header=bool(paste_has_header),
                 delimiter=delimiter_code,
+                limits=limits,
             )
             digest = hashlib.sha256(prepared_data + f"|{bool(paste_has_header)}|{delimiter_code}".encode()).hexdigest()
             with st.spinner("正在读取粘贴文本…"):
@@ -1124,7 +1130,7 @@ def show_export(
             "以下规则本次没有生效：" + "；".join(_md(issue) for issue in ineffective) + "；导出的结果不会包含它们。"
         )
     st.caption(
-        "下载不会覆盖你上传的原文件；文件只在内存中处理，不保存到服务器。"
+        "下载不会覆盖你上传的原文件；文件在 Streamlit 云端服务的内存中处理、不落盘（机密数据请本地运行）。"
         "数据多时生成要几秒，所以点按钮才生成，避免每改一次选项都卡一下。"
     )
     formula_mode = st.radio(
@@ -1304,7 +1310,7 @@ def batch_signature(
         if digest is None:
             digest = hashlib.sha256(job.data).hexdigest()
             digests[key] = digest
-        entries.append((job.source, job.sheet, len(job.data), digest))
+        entries.append((job.source, job.sheet, len(job.data), digest, job.delimiter, job.header_row))
     return (tuple(entries), repr(options), fmt_label, formula_mode, number_mode)
 
 
@@ -1315,6 +1321,9 @@ def show_batch(
     options: CleanOptions,
     limits: cleaning.Limits,
     timeout: float | None,
+    *,
+    delimiter: str = "auto",
+    source_is_paste: bool = False,
 ) -> None:
     """第 7 步：多张工作表 / 多个文件 → 各自清洗 → 一个 ZIP。"""
     st.subheader("7. 批量处理（多张工作表 / 多个文件）")
@@ -1339,7 +1348,7 @@ def show_batch(
             key=f"批量_工作表_{name}",
         )
     batch_files = st.file_uploader(
-        "一次上传多个 CSV/XLSX（可多选；每个文件取第一张有数据的表）",
+        "一次上传多个 CSV/TSV/TXT/XLSX（可多选；每个文件取第一张有数据的表）",
         accept_multiple_files=True,
         key="批量_文件",
     )
@@ -1353,12 +1362,18 @@ def show_batch(
         return
 
     jobs: list[cleaning.BatchJob] = []
+    base_delimiter = "comma" if source_is_paste else ("auto" if name.lower().endswith(".xlsx") else delimiter)
+    base_header_row = 1 if source_is_paste else None
     if multi_sheet:
-        jobs.extend(cleaning.BatchJob(name, sheet, data) for sheet in chosen_sheets)
+        jobs.extend(
+            cleaning.BatchJob(name, sheet, data, delimiter=base_delimiter, header_row=base_header_row)
+            for sheet in chosen_sheets
+        )
     elif data is not None:
-        jobs.append(cleaning.BatchJob(name, None, data))
+        jobs.append(cleaning.BatchJob(name, None, data, delimiter=base_delimiter, header_row=base_header_row))
     for item in batch_file_list:
-        jobs.append(cleaning.BatchJob(item.name, None, item.getvalue()))
+        job_delimiter = "auto" if item.name.lower().endswith(".xlsx") else delimiter
+        jobs.append(cleaning.BatchJob(item.name, None, item.getvalue(), delimiter=job_delimiter))
     st.caption(
         "同一个 XLSX 里的多张表请用上面的工作表多选；这里按「每个文件一个结果」处理，"
         "所以一个多表 XLSX 只会取第一张有数据的表。"
@@ -1578,7 +1593,24 @@ def main() -> None:
         is_drop_missing_checked=bool(st.session_state.get("规则_删除空值行", False)),
         is_dedupe_checked=bool(st.session_state.get("规则_按列去重", False)),
     )
-    show_batch(name, data, loaded, options, limits, timeout)
+    raw_delimiter = str(st.session_state.get("文本分隔符", "auto"))
+    source_is_paste = name == "粘贴数据.csv"
+    if source_is_paste:
+        batch_delimiter = "comma"
+    elif name.lower().endswith(".xlsx"):
+        batch_delimiter = "auto"
+    else:
+        batch_delimiter = raw_delimiter
+    show_batch(
+        name,
+        data,
+        loaded,
+        options,
+        limits,
+        timeout,
+        delimiter=batch_delimiter,
+        source_is_paste=source_is_paste,
+    )
     show_templates(columns, ops, problems)
 
     with st.expander("使用说明与判定规则"):
@@ -1593,7 +1625,7 @@ def main() -> None:
 - **XLSX 多工作表**：文件有多张表时，页面顶部会出现「选择要读取的工作表」，换表会重新读取选中的那张；
   只有一张表时不显示选择器。其他工作表不解析，行列/单元格上限也只对选中的这张表生效。
   要**一次处理多张表**，用第 7 步的批量处理，选多张表后下载一个 ZIP。
-- **批量上传多个文件**：第 7 步可一次选多个 CSV/XLSX，每个文件各自清洗，打成一个 ZIP。
+- **批量上传多个文件**：第 7 步可一次选多个 CSV/TSV/TXT/XLSX，每个文件各自清洗，打成一个 ZIP（分隔符用上方的文本分隔符选择）。
 - **输入格式**：上传 CSV/TSV/TXT/XLSX，或在「粘贴表格文本」里粘贴 Excel/WPS 复制的区域（含表头/无表头）；
   TXT/TSV 支持 Tab、竖线（含 Markdown 表格对齐行）、多个空格、逗号、分号，自动识别不对时可在上方手动选分隔符。
 - **规则模板**：第 8 步把当前规则存成 JSON 下载；下次上传同类表格时上传模板即可一键还原。

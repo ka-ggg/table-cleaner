@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <title>table-cleaner 表格清洗小工具 — 在线检查、去重、清洗 CSV / Excel</title>
-<meta name="description" content="免费开源的表格清洗工具：上传 CSV / XLSX，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列，最后导出。支持批量和规则模板。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
+<meta name="description" content="免费开源的表格清洗工具：上传或粘贴 CSV / XLSX / TXT / TSV，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列，最后导出。支持批量和规则模板。在线 demo 运行在 Streamlit 云端（文件与粘贴内容上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
 <meta name="keywords" content="在线表格清洗,CSV清洗,Excel去重,数据清洗工具,表格检查,CSV去重">
 <link rel="canonical" href="https://ka-ggg.github.io/table-cleaner/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231d1d1f'/%3E%3Cpath d='M14 18h36v7H14zm0 11h36v7H14zm0 11h22v7H14z' fill='%232997ff'/%3E%3C/svg%3E" type="image/svg+xml">
@@ -15,14 +15,14 @@
 <meta property="og:locale" content="zh_CN">
 <meta property="og:url" content="https://ka-ggg.github.io/table-cleaner/">
 <meta property="og:title" content="table-cleaner 表格清洗小工具">
-<meta property="og:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX，免注册。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
+<meta property="og:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX / TXT / TSV，也支持粘贴表格，免注册。在线 demo 运行在 Streamlit 云端（文件与粘贴内容上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
 <meta property="og:image" content="https://ka-ggg.github.io/table-cleaner/images/hero.png">
 <meta property="og:image:alt" content="table-cleaner：从混乱到整洁">
 <meta property="og:image:width" content="2352">
 <meta property="og:image:height" content="1008">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="table-cleaner 表格清洗小工具">
-<meta name="twitter:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX，免注册。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
+<meta name="twitter:description" content="乱表格，进。干净表格，出。在线检查、清洗 CSV / XLSX / TXT / TSV，也支持粘贴表格，免注册。在线 demo 运行在 Streamlit 云端（文件与粘贴内容上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。">
 <meta name="twitter:image" content="https://ka-ggg.github.io/table-cleaner/images/hero.png">
 <meta name="twitter:image:alt" content="table-cleaner：从混乱到整洁">
 <script type="application/ld+json">
@@ -33,13 +33,13 @@
       "@type": "SoftwareApplication",
       "name": "table-cleaner 表格清洗小工具",
       "url": "https://ka-ggg.github.io/table-cleaner/",
-      "description": "免费开源的表格清洗工具：上传 CSV / XLSX，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列并导出；支持批量、规则模板、命令行与 Python API。在线 demo 运行在 Streamlit 云端（文件上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。",
+      "description": "免费开源的表格清洗工具：上传或粘贴 CSV / XLSX / TXT / TSV，先检查空值、重复行和可疑格式，再删行、去重、改列、算新列并导出；支持批量、规则模板、命令行与 Python API。在线 demo 运行在 Streamlit 云端（文件与粘贴内容上传经云端服务器、只在内存处理不落盘），仅供试用；机密数据请本地运行。",
       "applicationCategory": "BusinessApplication",
       "operatingSystem": "Web",
       "softwareVersion": "2.5.0",
       "license": "https://opensource.org/license/mit",
       "offers": {"@type": "Offer", "price": "0", "priceCurrency": "CNY"},
-      "featureList": ["空值与重复检查", "删行与去重", "改列与计算列", "批量处理与规则模板", "CSV/XLSX 导出与公式注入防护", "命令行与 Python API"]
+      "featureList": ["空值与重复检查", "删行与去重", "改列与计算列", "批量处理与规则模板", "CSV/XLSX 导出与公式防护、剪贴板粘贴与 TXT/TSV 伪表格导入", "命令行与 Python API"]
     },
     {
       "@type": "FAQPage",
@@ -52,7 +52,7 @@
         {
           "@type": "Question",
           "name": "支持哪些格式？多大能处理？",
-          "acceptedAnswer": {"@type": "Answer", "text": "CSV 和 XLSX。单表上限 50 万行、1000 列、200 万单元格；在线版还有文件大小限制，超了会给出明确报错，不会默默截断。"}
+          "acceptedAnswer": {"@type": "Answer", "text": "CSV、TSV、TXT 和 XLSX，也可以粘贴 Excel/WPS 复制的表格文本。单表上限 50 万行、1000 列、200 万单元格；在线版还有文件大小限制，超了会给出明确报错，不会默默截断。"}
         },
         {
           "@type": "Question",
@@ -159,13 +159,13 @@
     <img class="logo" src="images/logo.png" alt="table-cleaner 标志">
     <h1>表格清洗小工具</h1>
     <p class="tagline">乱表格，进。干净表格，出。</p>
-    <p class="sub">给小商家和办公人员的。免安装，中文 8 步向导：上传 CSV 或 XLSX，先看清问题在哪，再决定删什么、改什么，最后导出。不用注册，手机电脑打开就能用。</p>
+    <p class="sub">给小商家和办公人员的。免安装，中文 8 步向导：上传或粘贴 CSV / XLSX / TXT / TSV，先看清问题在哪，再决定删什么、改什么，最后导出。不用注册，手机电脑打开就能用。</p>
     <div class="cta">
       <a class="primary" href="https://table-cleaner.streamlit.app/?utm_source=landing&amp;utm_medium=hero&amp;utm_campaign=table-cleaner">在线使用 →</a>
       <a class="ghost" href="https://github.com/ka-ggg/table-cleaner">GitHub 源码</a>
     </div>
     <p class="note" style="font-size:14px;color:#d6d6da">免费 · 免注册 · 删改前先预览计数 · 批量和模板不收费</p>
-    <p class="note">先说清：在线 demo 跑在 Streamlit Community Cloud，文件会经云端服务器、只在内存里处理、不写磁盘，会话结束释放；demo 仅供试用，机密数据请克隆到本地运行（步骤见 <a href="https://github.com/ka-ggg/table-cleaner#本地运行" style="color:#2997ff;text-decoration:none">README「本地运行」</a>，也见<a href="#privacy" style="color:#2997ff;text-decoration:none">隐私说明</a>）。首次打开或长时间无访问后，Streamlit 冷启动可能需要等几秒到十几秒。</p>
+    <p class="note">先说清：在线 demo 跑在 Streamlit Community Cloud，文件与粘贴内容会经云端服务器、只在内存里处理、不写磁盘，会话结束释放；demo 仅供试用，机密数据请克隆到本地运行（步骤见 <a href="https://github.com/ka-ggg/table-cleaner#本地运行" style="color:#2997ff;text-decoration:none">README「本地运行」</a>，也见<a href="#privacy" style="color:#2997ff;text-decoration:none">隐私说明</a>）。首次打开或长时间无访问后，Streamlit 冷启动可能需要等几秒到十几秒。</p>
   </header>
 
   <img class="hero" src="images/hero.png" alt="从混乱到整洁">
@@ -227,7 +227,7 @@
     <h2>8 步向导，主线四件事</h2>
     <p class="lede">应用里按 8 步走：文件概览、检查结果、行清洗、进阶列操作、看对比、导出、批量、模板。下面只讲主线四件事，其它步骤都挂在对应位置，随时能回去改。</p>
     <div class="steps">
-      <div class="step"><div class="n">①</div><h3>上传</h3><p>CSV 或 XLSX。没有文件练手也没关系，应用内置了虚构样例，打开开关就能走完整流程。</p></div>
+      <div class="step"><div class="n">①</div><h3>上传</h3><p>CSV / TSV / TXT / XLSX，或直接粘贴 Excel/WPS 复制的区域。没有文件练手也没关系，应用内置了虚构样例，打开开关就能走完整流程。</p></div>
       <div class="step"><div class="n">②</div><h3>看检查结果</h3><p>空值、重复、可疑格式的计数和位置。先知道脏在哪，再决定怎么洗。</p></div>
       <div class="step"><div class="n">③</div><h3>勾选清洗规则</h3><p>删行、去重、改列、算新列，勾选即预览。哪条规则没生效，导出前会汇总告诉你。</p></div>
       <div class="step"><div class="n">④</div><h3>导出</h3><p>CSV 或 XLSX，带公式注入防护。批量时一次打包下载。</p></div>
@@ -250,7 +250,7 @@
 
   <section>
     <h2>说句实话：和同类工具比</h2>
-    <p class="lede">下面只写能查到的公开资料，出处和核查日期在表后。我们的短板照写：在线版文件要上传到服务器，本地运行才不出本机。</p>
+    <p class="lede">下面只写能查到的公开资料，出处和核查日期在表后。我们的短板照写：在线版文件/粘贴内容要经云端服务器处理，本地运行才不出本机。</p>
     <div class="privacy">
       <div class="table-wrap" role="region" aria-label="与同类工具的对比表（可横向滚动）" tabindex="0">
         <table class="compare-table">
@@ -258,7 +258,7 @@
           <thead><tr><th scope="col">对比项</th><th scope="col">table-cleaner</th><th scope="col">OpenRefine / Trifacta / Power Query</th></tr></thead>
           <tbody>
           <tr><th scope="row">安装</th><td>浏览器打开，免安装；也可克隆到本地跑</td><td>OpenRefine 要装 Java（新版 Windows/Mac 包可自带）；Power Query 随 Excel；Trifacta 是云端工具</td></tr>
-          <tr><th scope="row">文件去哪</th><td>在线版上传到服务器、只在内存里处理，不落盘；本地运行完全不出本机</td><td>OpenRefine 本机处理；Power Query 在 Excel 里处理；Trifacta 云端处理</td></tr>
+          <tr><th scope="row">文件去哪</th><td>在线版上传/粘贴经云端服务器、只在内存里处理，不落盘；本地运行完全不出本机</td><td>OpenRefine 本机处理；Power Query 在 Excel 里处理；Trifacta 云端处理</td></tr>
           <tr><th scope="row">批量与规则模板</th><td>批量多文件、多工作表，规则模板保存；网页里直接用，不收费</td><td>Trifacta 有可复用配方，免费版约 1 万行；Power Query 可复用查询步骤</td></tr>
           <tr><th scope="row">源码</th><td>MIT 开源；网页、命令行、Python API 同一套引擎</td><td>OpenRefine 开源；Trifacta、Power Query 是商业产品</td></tr>
           <tr><th scope="row">上限</th><td>50 万行 / 1000 列 / 200 万单元格，超限明确报错</td><td>Trifacta 免费版约 1 万行；OpenRefine 与 Power Query 的处理规模取决于本机和 Excel 版本</td></tr>
@@ -273,7 +273,7 @@
   <section id="privacy">
     <h2>数据去哪了</h2>
     <div class="privacy">
-      <p><strong>在线 demo 是服务端处理，运行在 Streamlit Community Cloud。</strong>文件上传会经云端服务器，只在内存里清洗，不写入磁盘，会话结束释放。没有账号，也不存你的文件；demo 定位为试用。</p>
+      <p><strong>在线 demo 是服务端处理，运行在 Streamlit Community Cloud。</strong>文件与粘贴内容会上传到服务器，只在内存里清洗，不写入磁盘，会话结束释放。没有账号，也不存你的文件；demo 定位为试用。</p>
       <p>但「不落盘」不等于「没离开你的电脑」。工资表、客户名单这类机密/敏感数据，请本地运行：<code>git clone</code> 后 <code>streamlit run app.py</code>（完整步骤见 <a href="https://github.com/ka-ggg/table-cleaner#本地运行">README「本地运行」</a>），全程不出本机。</p>
       <p>同系列另外四个工具（拆分/合并、证件照换底色、图片压缩、图片加水印）是纯前端的，文件不上传。这一页把区别写明，免得混为一谈。</p>
       <p>本页使用 GoatCounter 访问统计（无 cookie，只记页面访问，不碰你的文件）。</p>
@@ -286,7 +286,7 @@
       <h3>收费吗？要注册吗？</h3>
       <p>不收费，MIT 开源，不用注册。在线版打开就能用。</p>
       <h3>支持哪些格式？多大能处理？</h3>
-      <p>CSV 和 XLSX。单表上限 50 万行、1000 列、200 万单元格；在线版还有文件大小限制，超了会给出明确报错，不会默默截断。</p>
+      <p>CSV、TSV、TXT 和 XLSX，也可以粘贴 Excel/WPS 复制的表格文本。单表上限 50 万行、1000 列、200 万单元格；在线版还有文件大小限制，超了会给出明确报错，不会默默截断。</p>
       <h3>会不会把我的数据改坏？</h3>
       <p>清洗规则由你勾选，删行前能看被删样例，没生效的规则导出前会汇总。原文件不会被覆盖，导出的是新文件。话说回来，重要表格先备份，这是常识。</p>
       <h3>命令行和 API 呢？</h3>

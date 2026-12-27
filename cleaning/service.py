@@ -181,8 +181,8 @@ def clean_bytes(
     sheet: str | None = None,
     sample: int = 0,
     allow_empty: bool = False,
-    engine: str = "pandas",
     delimiter: str | None = None,
+    engine: str = "pandas",
 ) -> CleanResult:
     """清洗内存中的文件字节并导出，返回结果字节与报告素材。
 
