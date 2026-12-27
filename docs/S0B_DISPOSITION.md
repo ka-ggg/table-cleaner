@@ -68,3 +68,19 @@ Muse PR #30 复审（2026-12-26 13:12Z）P2×7。原则：静默数据/资源类
   autolink；XLSX 工作表 spinner 文本也转义；行规则说明并入 `notes` 后报告标题改「## 处理提示」并更新 API 契约；
   日期白名单要求同一分隔符（`2024-05/01` 拒绝）；Polars 引擎共用缺失列说明；空 `removed_sample_frame` 也执行
   血缘过滤；README/USER_GUIDE 在线 Demo 口径与微工具清单修正。新增/扩展回归后本地全量 910 passed。
+
+
+## 7. Muse PR #31 复审（2026-12-27）
+
+- **P1（阻塞，已修）**：Polars 引擎 `clean_table` 带列变换时用列变换 notes 覆盖行规则缺失列说明并丢弃 `notice_items`；
+  已改为 `tuple(report.notes) + tuple(notes)` 并保留 `report.notice_items`，回归补 `ColumnOps` 路径（`test_v251_s0b.py`）。
+- **P2×8（不阻塞，记债，到期 2027-01-10）**：
+  1. `removed_sample_frame` 改名目标为「删除原因」时重名列（展示歧义）；
+  2. `_md()` 补换行/`#`/`>`/`-`/`~`/`$` 排版注入与两处导出错误 warning 转义；
+  3. `report_text` 文件名/notes 的 Markdown 渲染转义；
+  4. 计算列收尾 `except Exception` 收窄（不吞 MemoryError/RecursionError）；
+  5. 测试数断言改为与 collect 数比对，消除自指漂移；
+  6. `docs/index.html` GoatCounter 注释改为「已启用」口径（不动脚本配置）；
+  7. app 导出区 caption 隐私措辞对齐「经云端」；
+  8. 行规则缺失列提示在页面两处重复的去重。
+  以上不阻塞本次合并，记录为后续 S0b 维护窗口/下一 PR 债。

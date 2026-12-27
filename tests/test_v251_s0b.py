@@ -208,12 +208,16 @@ def test_removed_sample_frame_empty_also_drops_deleted_columns() -> None:
 def test_polars_engine_missing_row_rule_columns_keep_notices() -> None:
     pytest.importorskip("polars")
     df = pd.DataFrame({"a": [1, 1, 2]})
-    options = CleanOptions(dedupe_on=("missing",), drop_missing_in=("missing2",))
-    pandas_report = cleaning.clean_table(df, options)
-    polars_report = cleaning.clean_table(df, options, engine="polars")
-    assert polars_report.notes == pandas_report.notes
-    assert [item.code for item in polars_report.notice_items] == [item.code for item in pandas_report.notice_items]
-    assert "missing" in "；".join(polars_report.notes) and "missing2" in "；".join(polars_report.notes)
+    # 无列变换 + 带列变换两条路径：列变换的 notes 不能覆盖行规则的缺失列说明
+    for ops in (ColumnOps(), ColumnOps(rename=(("a", "b"),))):
+        options = CleanOptions(dedupe_on=("missing",), drop_missing_in=("missing2",), columns=ops)
+        pandas_report = cleaning.clean_table(df, options)
+        polars_report = cleaning.clean_table(df, options, engine="polars")
+        assert polars_report.df.columns.tolist() == pandas_report.df.columns.tolist()
+        assert polars_report.notes == pandas_report.notes
+        assert [item.code for item in polars_report.notice_items] == [item.code for item in pandas_report.notice_items]
+        assert "missing" in "；".join(polars_report.notes)
+        assert "missing2" in "；".join(polars_report.notes)
 
 
 @pytest.mark.parametrize("text", ["2024-05/01", "2024.05-01", "2024/05.01"])
